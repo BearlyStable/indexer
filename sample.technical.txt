@@ -1,0 +1,6 @@
+# Canonical heading followed by optional tab-separated spellings.
+Active Directory	AD
+Event ID 4624	4624(S)
+Event ID 4688	4688(S)
+Security identifier	SID
+Windows Event Log

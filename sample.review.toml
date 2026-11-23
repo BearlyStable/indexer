@@ -1,0 +1,15 @@
+exclude = ["Field catalog"]
+
+[aliases]
+"Alpine snowpack" = "Snowpack, alpine"
+
+# Optional [[label]] fields
+# document_sha256 = "<fingerprint from build-report.json>"
+# physical_page = 1
+# printed_label = "i"
+
+# Optional [[pin]] fields
+# term = "Snowpack, alpine"
+# document_sha256 = "<fingerprint from index.json>"
+# physical_page = 1
+# evidence_id = "<optional exact evidence ID from index.json>"

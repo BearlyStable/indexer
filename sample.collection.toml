@@ -1,0 +1,8 @@
+[[volume]]
+path = "benchmark-data/volume-1.pdf"
+alias = "Field Guide One"
+printed_labels = { "4" = "2" }
+
+[[volume]]
+path = "benchmark-data/volume-2.pdf"
+alias = "Field Guide Two"

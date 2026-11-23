@@ -1,0 +1,8 @@
+# One word per line. Add your chosen general-English vocabulary.
+auditing
+correlation
+event
+identity
+record
+retention
+session

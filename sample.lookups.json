@@ -1,0 +1,6 @@
+[
+  {"query": "Alpine snowpack", "kind": "term", "split": "development", "pages": [{"volume": "volume-1", "physical_page": 1}]},
+  {"query": "Field marker 41", "kind": "mixed-image", "split": "held-out", "pages": [{"volume": "volume-4", "physical_page": 1}]},
+  {"query": "field marker 46", "kind": "scan", "split": "held-out", "pages": [{"volume": "volume-4", "physical_page": 6}]},
+  {"query": "museum admission policy", "kind": "scenario", "split": "held-out", "pages": null}
+]
