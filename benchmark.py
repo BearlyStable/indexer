@@ -81,14 +81,22 @@ def score(targets_path, index_path):
                 break
     for (split, kind), (matches, count) in sorted(totals.items()):
         print(f"{split:11} {kind:6} {matches}/{count} top-three")
+    return totals
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("directory", type=Path)
     parser.add_argument("--score", type=Path)
+    parser.add_argument("--require", choices=("native", "all"), help="fail if expected targets are missed")
     args = parser.parse_args()
+    if args.require and not args.score:
+        parser.error("--require needs --score")
     if args.score:
-        score(args.directory / "lookup-targets.json", args.score)
+        totals = score(args.directory / "lookup-targets.json", args.score)
+        if args.require:
+            expected = [counts for (_, kind), counts in totals.items() if args.require == "all" or kind == "native"]
+            if not expected or any(found != count for found, count in expected):
+                raise SystemExit("Benchmark coverage requirement failed")
     else:
         generate(args.directory)

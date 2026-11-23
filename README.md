@@ -4,6 +4,8 @@ The CLI builds an exam-oriented subject index from PDF pages. It combines select
 
 ## Quick start
 
+Install from a checkout with `python -m pip install .`, or download the wheel from [GitHub Releases](https://github.com/lazyfp/indexer/releases) and pass its filename to `python -m pip install`.
+
 ```powershell
 book-index "C:\path\to\books"
 book-index "C:\path\to\Book 1.pdf" "C:\path\to\Book 2.pdf" --open
@@ -172,3 +174,5 @@ python -m venv .venv
 ```
 
 `doctor` reports the registered Windows PDF handler. Verify that your viewer honors `#page=N` using a known reference before the exam.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local checks and the release procedure.
