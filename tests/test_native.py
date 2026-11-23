@@ -43,7 +43,7 @@ class NativeBuildTests(unittest.TestCase):
         rows = self.rows()
         self.assertNotIn("Synthetic Field Course", {row["term"] for row in rows})
         target = next(row for row in rows if row["term"] == "Estuary salinity")
-        self.assertEqual(target["page_uri"], f"{path.as_uri()}#page=5")
+        self.assertEqual(target["page_uri"], f"{path.resolve().as_uri()}#page=5")
         with pymupdf.open(path) as document:
             self.assertIn(target["evidence"], document[int(target["physical_page"]) - 1].get_text())
 
@@ -87,7 +87,7 @@ class NativeBuildTests(unittest.TestCase):
         self.assertEqual(self.build(path, "--method", "identifiers"), 0)
         data = json.loads((self.output / "index.json").read_text(encoding="utf-8"))
         self.assertEqual(len(data["references"]), 1)
-        self.assertEqual(data["references"][0]["page_uri"], f"{path.as_uri()}#page=1")
+        self.assertEqual(data["references"][0]["page_uri"], f"{path.resolve().as_uri()}#page=1")
         html = (self.output / "index.html").read_text(encoding="utf-8")
         self.assertIn("Unindexed prose can still be searched.", html)
         self.assertNotIn("<b>visible markup</b>", html)

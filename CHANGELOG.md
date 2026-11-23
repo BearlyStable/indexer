@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- Corrected locator tests to account for macOS temporary-directory symlinks and Windows short paths.
+
 ## 0.1.0
 
 - One-command PDF indexing with automatic local OCR and resumable page extraction.

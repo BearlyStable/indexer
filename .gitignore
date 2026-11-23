@@ -23,6 +23,7 @@ Thumbs.db
 index-output/
 benchmark-data/
 private/
+/AGENTS.md
 *.[Pp][Dd][Ff]
 index.txt
 index.csv
