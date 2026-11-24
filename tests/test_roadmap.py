@@ -6,16 +6,99 @@ from pathlib import Path
 import tempfile
 import unittest
 from zipfile import ZipFile
-from unittest.mock import patch
+from xml.etree import ElementTree as ET
+from unittest.mock import MagicMock, patch
 
 import pymupdf
 
 from book_indexer.cli import main
+from book_indexer.cleaning import remove_license_overlay
+from book_indexer.native import Page, resolve_folio
+from book_indexer.ocr import Line
 from book_indexer.evaluate import evaluate, legacy_references, lookup_rows
+from book_indexer.print_index import reference_terms
 from book_indexer.rerank import LocalReranker, OpenRouterReranker
 
 
 class RoadmapTests(unittest.TestCase):
+    def test_image_region_digits_cannot_replace_printed_page(self):
+        native = Line("12", (10, 100, 24, 110), 10, True)
+        image = Line("99", (40, 100, 54, 110), 10, True, "ocr-region")
+        page = Page(1, "", "", "missing", [native, image], set())
+        labeled = resolve_folio(page)
+        self.assertEqual((labeled.printed, labeled.label_status), ("12", "detected"))
+
+    def test_full_text_finds_a_page_without_an_index_heading(self):
+        pages = [{"volume": "Guide", "physical_page": 2, "text": "Review the archive retention schedule.",
+                  "page_uri": "file:///guide.pdf#page=2", "printed_label": "3", "label_status": "detected"}]
+        result = lookup_rows("archive retention schedule", [], "full-text", 3, pages=pages)
+        self.assertEqual(result[0]["physical_page"], 2)
+        self.assertEqual(result[0]["evidence"], "Review the archive retention schedule.")
+
+    def test_cleaner_allows_an_unwrapped_cover_only(self):
+        document = MagicMock()
+        pages = [MagicMock() for _ in range(4)]
+        for page in pages:
+            page.get_contents.return_value = [11]
+            page.get_text.return_value = "Course content"
+        document.__iter__.return_value = iter(pages)
+        document.__getitem__.side_effect = pages.__getitem__
+        candidate = b"body", (b"overlay", 12, "Synthetic stamp"), (13, "<< /Body 14 0 R >>")
+        with patch("book_indexer.cleaning.license_overlay", side_effect=[candidate, None, candidate, candidate]):
+            self.assertEqual(remove_license_overlay(document), 3)
+        pages[1].get_contents.assert_not_called()
+        self.assertEqual(document.update_stream.call_count, 3)
+
+    def test_build_produces_exam_comparison_from_adjacent_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            books = root / "books"
+            books.mkdir()
+            with pymupdf.open() as document:
+                page = document.new_page()
+                page.insert_text((50, 150), "Event ID 4624")
+                page.insert_text((260, 810), "12")
+                document.save(books / "Book 1.pdf")
+            (books / "index.txt").write_text("Event ID 4624: 1(12)\n", encoding="utf-8")
+            cues = root / "cues.json"
+            cues.write_text(json.dumps([{"query": "Event ID 4624", "pages": [
+                {"volume": "Book 1", "physical_page": 1}
+            ]}]), encoding="utf-8")
+            output = root / "out"
+            status = main([str(books), "--no-ocr", "--exam-cues", str(cues), "--output-dir", str(output)])
+            self.assertEqual(status, 0)
+            report = json.loads((output / "exam-report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["legacy_unresolved"], 0)
+            self.assertEqual(report["print_heading_overlap"]["both"], 1)
+            self.assertEqual({item["index"] for item in report["comparisons"]}, {"pdf2index", "book-indexer"})
+
+    def test_print_index_books_workbooks_and_noise(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            paths = [root / name for name in ("Sample - Workbook 1_99.pdf", "Sample - Book 2_99.pdf")]
+            for path in paths:
+                with pymupdf.open() as document:
+                    for number in range(1, 6):
+                        page = document.new_page()
+                        page.insert_text((60, 160), "Event ID 4624" if number == 1 else "Labeled audit record")
+                        page.insert_text((60, 185), "Licensed To: Synthetic Name")
+                        page.insert_text((60, 250), "QZMARKER123")
+                        page.insert_text((270, 810), str(number + 10))
+                    document.save(path)
+            output = root / "output"
+            self.assertEqual(main(["build", *map(str, paths), "--output-dir", str(output)]), 0)
+            text = (output / "index.txt").read_text(encoding="utf-8")
+            self.assertIn("E\nEvent ID 4624: 2(11) 7(11)", text)
+            self.assertNotIn("Synthetic Name", text)
+            self.assertNotIn("QZMARKER123", (output / "index.csv").read_text(encoding="utf-8-sig"))
+            with ZipFile(output / "index.docx") as word:
+                self.assertIsNone(word.testzip())
+                xml = ET.fromstring(word.read("word/document.xml"))
+                text_runs = [node.text for node in xml.findall(".//{*}t")]
+                self.assertIn("E", text_runs)
+                self.assertIn("2(11) 7(11)", text_runs)
+            self.assertIn("Event ID 4624", list(reference_terms(output / "index.docx")))
+
     def test_quick_folder_build_and_ask_without_ocr_installed(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -26,12 +26,15 @@ private/
 /AGENTS.md
 *.[Pp][Dd][Ff]
 index.txt
+index.docx
 index.csv
 index.html
 index.json
 index-bundle.zip
 build-report.json
 review.json
+exam-report.json
+exam-report.txt
 *.sqlite3
 *.sqlite3-*
 *.sqlite

@@ -46,10 +46,19 @@ IDENTIFIERS = {
     "cve": re.compile(r"(?<![\w-])CVE-\d{4}-\d{4,}(?![\w-])", re.I),
     "mitre technique": re.compile(r"(?<![\w.-])T\d{4}(?:\.\d{3})?(?![\w-]|\.\d)"),
 }
+ARTIFACT = re.compile(
+    r"(?<![\w/@])(?:%[A-Za-z_][\w]*%|/(?:[\w.-]+/)+[\w.-]*"
+    r"|[A-Za-z]:\\(?:[\w.-]+\\)*[\w.-]+"
+    r"|[\w][\w.-]*\.(?:exe|dll|sys|evtx|json|xml|conf|ini|ps1|py|sh|yml|yaml|log)\b)", re.I
+)
 STARTER_TERMS = (
     "Active Directory", "access token", "audit policy", "event log", "Group Policy",
     "Kerberos", "logon session", "PowerShell", "process creation", "security identifier",
     "security principal", "Security Account Manager", "Sysmon", "Windows Event Log",
+    "access control entry", "access control list", "command line", "digital signature",
+    "endpoint detection", "incident response", "event correlation", "group membership",
+    "network segmentation", "parent process", "process lineage", "registry key",
+    "rules of engagement", "service account", "threat intelligence", "Windows Defender",
 )
 
 
@@ -72,9 +81,17 @@ def read_wordbook(path: Path):
 
 
 class Wordbooks:
-    def __init__(self, english_paths=(), technical_paths=()):
+    def __init__(self, english_paths=(), technical_paths=(), reference_terms=()):
         self.english = {word.casefold() for path in english_paths for (word,) in self.english_rows(path)}
         self.terms = {term.casefold(): term for term in STARTER_TERMS}
+        for term in reference_terms:
+            canonical = " ".join(term.split())
+            if not canonical:
+                continue
+            self.terms[canonical.casefold()] = canonical
+            base = re.sub(r"\s+\([A-Z][A-Z0-9]{1,9}\)$", "", canonical)
+            if base != canonical:
+                self.terms[base.casefold()] = canonical
         for path in technical_paths:
             for canonical, *aliases in read_wordbook(path):
                 self.terms.update((spelling.casefold(), canonical) for spelling in (canonical, *aliases))
@@ -177,6 +194,8 @@ def identifiers(text):
             yield Candidate(f"Port {number}", "identifiers", "port", 4)
             if protocol:
                 yield Candidate(f"{protocol.upper()} port {number}", "identifiers", "port", 4)
+    for match in ARTIFACT.finditer(text):
+        yield Candidate(match[0].rstrip("."), "identifiers", "technical artifact", 4)
     for role, pattern in IDENTIFIERS.items():
         for match in pattern.finditer(text):
             yield Candidate(match[0].upper(), "identifiers", role, 4)

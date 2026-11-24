@@ -12,7 +12,7 @@ from .native import Page
 from .ocr import Line
 
 
-def extraction_key(ocr):
+def extraction_key(ocr, cleaning=0):
     settings = asdict(ocr) if ocr else None
     if ocr:
         executable = Path(ocr.executable)
@@ -26,6 +26,8 @@ def extraction_key(ocr):
                 signatures.append(file_digest(stream, "sha256").hexdigest())
         settings["signatures"] = signatures
     payload = [1, version("PyMuPDF"), settings]
+    if cleaning:
+        payload.append(cleaning)
     return sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
 

@@ -115,8 +115,10 @@ def recognize(page, clip, settings, dpi):
     command = [settings.executable, "stdin", "stdout", "-l", settings.language,
                "--dpi", str(dpi), "--psm", "11", "-c", "tessedit_create_tsv=1"]
     try:
+        env = dict(os.environ)
+        env.setdefault("OMP_THREAD_LIMIT", "1")
         result = subprocess.run(command, input=pix.tobytes("png"), capture_output=True,
-                                timeout=settings.timeout, check=True)
+                                timeout=settings.timeout, check=True, env=env)
     except subprocess.TimeoutExpired as error:
         raise RuntimeError(f"OCR timed out after {settings.timeout:g} seconds") from error
     except (subprocess.CalledProcessError, OSError) as error:

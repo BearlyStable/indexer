@@ -101,12 +101,13 @@ def lookup(query, references):
     return sorted(ranked, key=ranked.get, reverse=True)
 
 
-def lookup_rows(query, references, ranking, limit, *, lexical=None, reranker=None):
+def lookup_rows(query, references, ranking, limit, *, lexical=None, reranker=None, pages=()):
     query = key(query)
     if not query or limit < 1:
         raise ValueError("Supply a nonempty query and a positive result limit")
-    if ranking == "lexical":
-        found = (lexical or LexicalLookup(references)).search(query)
+    if ranking in {"lexical", "full-text"}:
+        lexical = lexical or LexicalLookup(references, pages if ranking == "full-text" else ())
+        found = lexical.search(query)
     else:
         found = lookup(query, references)
     found = found[:max(12, limit) if reranker else limit]
@@ -121,7 +122,15 @@ def lookup_rows(query, references, ranking, limit, *, lexical=None, reranker=Non
         overlap = len(wanted & tokens(row["term"] + " " + row.get("evidence", "")))
         return match, overlap, bool(row.get("pinned")), row.get("score", 0)
 
-    rows = [max(by_page[page], key=relevance) for page in found]
+    rows = []
+    for page in found:
+        evidence = by_page[page]
+        if lexical and page in lexical.text_pages:
+            metadata = lexical.text_pages[page]
+            best_line = max(metadata["text"].splitlines(), default="", key=lambda line: len(wanted & tokens(line)))
+            row = {key: value for key, value in metadata.items() if key != "text"}
+            evidence.append(dict(row, term="Page text", evidence=best_line, source="page-text", score=0))
+        rows.append(max(evidence, key=relevance))
     if reranker:
         rows = reranker.rank(query, rows[:12]) + rows[12:]
     return rows[:limit]
@@ -140,11 +149,16 @@ def tokens(text):
 
 
 class LexicalLookup:
-    def __init__(self, references):
+    def __init__(self, references, search_pages=()):
         self.references = references
+        self.text_pages = {page_key(page): page for page in search_pages}
+        self.baseline = LexicalLookup(references) if self.text_pages else None
         pages = defaultdict(set)
         for row in references:
             pages[page_key(row)].update(tokens(row["term"] + " " + row.get("evidence", "")))
+        self.index_words = {page: words.copy() for page, words in pages.items()}
+        for page, record in self.text_pages.items():
+            pages[page].update(tokens(record["text"]))
         frequency = Counter(token for words in pages.values() for token in words)
         self.weight = {token: log1p(len(pages) / count) for token, count in frequency.items()}
         self.pages = pages
@@ -159,8 +173,13 @@ class LexicalLookup:
         for page, words in self.pages.items():
             hits = words & wanted
             if identifiers <= hits and len(hits) >= min(2, len(wanted)):
-                scores[page] = sum(self.weight[token] for token in sorted(hits))
-        return list(dict.fromkeys([*exact, *sorted(scores, key=scores.get, reverse=True)]))
+                indexed = hits & self.index_words.get(page, set())
+                scores[page] = sum(self.weight[token] * (1.25 if token in indexed else 1) for token in sorted(hits))
+        ranked = sorted(scores, key=scores.get, reverse=True)
+        if self.baseline:
+            indexed = self.baseline.search(query)
+            return list(dict.fromkeys([*indexed[:3], *ranked, *indexed[3:]]))
+        return list(dict.fromkeys([*exact, *ranked]))
 
 
 def evaluate(target_path, index_paths, ranking="exact", reranker=None):
@@ -169,8 +188,10 @@ def evaluate(target_path, index_paths, ranking="exact", reranker=None):
         raise ValueError("Expected a nonempty array of lookup targets")
     reports = []
     for index in index_paths:
-        references = json.loads(index.read_text(encoding="utf-8-sig"))["references"]
-        lexical = LexicalLookup(references) if ranking == "lexical" else None
+        data = json.loads(index.read_text(encoding="utf-8-sig"))
+        references = data["references"]
+        lexical = (LexicalLookup(references, data.get("pages", []) if ranking == "full-text" else ())
+                   if ranking in {"lexical", "full-text"} else None)
         groups = defaultdict(list)
         details = []
         for target in targets:

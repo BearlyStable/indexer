@@ -10,6 +10,7 @@ from .candidates import Candidate, page_candidates
 from .ocr import Line, OCRResult, extract_ocr
 
 LABEL = re.compile(r"(?:[0-9]{1,5}|(?i:(?=[ivxlcdm]+$)m{0,4}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})))\Z")
+WATERMARK = re.compile(r"\b(?:licensed\s+to|watermarked\s+for)\s*:", re.I)
 
 
 @dataclass
@@ -32,7 +33,7 @@ def extract(document, overrides, ocr=None, *, load=None, save=None):
         number = page.number + 1
         cached = load(number) if load else None
         if cached is not None:
-            pages.append(apply_label(cached, overrides))
+            pages.append(apply_label(resolve_folio(cached), overrides))
             continue
         lines = []
         for block in page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)["blocks"]:
@@ -47,20 +48,25 @@ def extract(document, overrides, ocr=None, *, load=None, save=None):
                 lines.append(Line(value, box, max(span["size"] for span in spans), edge))
         scan = extract_ocr(page, lines, ocr) if ocr is not None else OCRResult()
         lines.extend(scan.lines)
-        folio_lines = [line for line in lines if line.edge and LABEL.fullmatch(line.text)]
-        folios = {line.text for line in folio_lines}
-        printed = next(iter(folios)) if len(folios) == 1 else ""
-        embedded = page.get_label()
-        status = ("ambiguous" if len(folios) > 1 else "missing" if not printed
-                  else "conflict" if embedded and printed.casefold() != embedded.casefold() else "detected")
-        if status == "detected" and all(line.review for line in folio_lines):
-            status = "uncertain"
-        result = Page(number, embedded, printed, status, lines, folios, scan.errors,
-                      scan.regions, scan.retries, scan.empty_regions)
+        result = resolve_folio(Page(number, page.get_label(), "", "missing", lines, set(), scan.errors,
+                                    scan.regions, scan.retries, scan.empty_regions))
         if save:
             save(result)
         pages.append(apply_label(result, overrides))
     return pages
+
+
+def resolve_folio(page):
+    candidates = [line for line in page.lines if line.edge and LABEL.fullmatch(line.text)]
+    folio_lines = ([line for line in candidates if line.source == "native"]
+                   or [line for line in candidates if line.source == "ocr-page"])
+    folios = {line.text for line in folio_lines}
+    printed = next(iter(folios)) if len(folios) == 1 else ""
+    status = ("ambiguous" if len(folios) > 1 else "missing" if not printed else
+              "conflict" if page.embedded and printed.casefold() != page.embedded.casefold() else "detected")
+    if status == "detected" and all(line.review for line in folio_lines):
+        status = "uncertain"
+    return replace(page, printed=printed, label_status=status, folios=folios)
 
 
 def apply_label(page, overrides):
@@ -71,6 +77,21 @@ def apply_label(page, overrides):
 
 def noise_key(line):
     return re.sub(r"\s+", " ", line.text.casefold())
+
+
+def indexable_pages(pages):
+    edges = Counter(key for page in pages for key in {noise_key(line) for line in page.lines if line.edge})
+    overlays = Counter(key for page in pages for key in {
+        (noise_key(line), round(line.box[0] / 8), round(line.box[1] / 8)) for line in page.lines
+    })
+    threshold = max(4, (len(pages) * 3 + 3) // 4)
+    for page in pages:
+        yield page, [
+            line for line in page.lines
+            if not WATERMARK.search(line.text)
+            and not (line.edge and (line.text in page.folios or edges[noise_key(line)] >= 3))
+            and overlays[noise_key(line), round(line.box[0] / 8), round(line.box[1] / 8)] < threshold
+        ]
 
 
 def candidates(lines, body_size, methods, wordbooks):
@@ -85,10 +106,7 @@ def candidates(lines, body_size, methods, wordbooks):
 
 
 def occurrences(path: Path, alias, fingerprint, pages, methods, wordbooks):
-    repeated = Counter(key for page in pages for key in {noise_key(line) for line in page.lines if line.edge})
-    for page in pages:
-        lines = [line for line in page.lines
-                 if not (line.edge and (line.text in page.folios or repeated[noise_key(line)] >= 3))]
+    for page, lines in indexable_pages(pages):
         sizes = Counter()
         for line in [line for line in lines if line.source == "native"] or lines:
             sizes[round(line.size, 1)] += len(line.text)

@@ -16,6 +16,19 @@ Pass a folder, individual PDFs, a quoted glob, or a collection TOML file. Folder
 
 `book-index ask` uses the default build in the current folder. Use `--index` for a different output location. It can use either optional AI provider below. Passing `--ollama-model` to `ask` starts managed local Ollama automatically. Quick builds and ordinary `ask` calls stay local.
 
+## Cleaning and exam comparison
+
+Each build runs the supported overlay-cleaning rules from `pdf_cleaner` on the open PDF before extracting text or rendering OCR regions. The source PDF keeps its original bytes and page numbering. `build-report.json` records what the cleaner found. Use `--no-clean` to disable this step. Unrecognized overlays remain subject to repeated-text filtering.
+
+For an exam practice run, supply a labeled cue set. If the book folder contains a pdf2index `index.txt`, it is compared automatically. You can also point to a different legacy index with `--legacy-index`.
+
+```powershell
+book-index "C:\path\to\books" --exam-cues "C:\path\to\lookup-cues.json"
+book-index "C:\path\to\books" --exam-cues "C:\path\to\lookup-cues.json" --ollama-model "<installed-model>"
+```
+
+`exam-report.txt` summarizes the results and `exam-report.json` includes each query. The report measures full-page lookup, which `book-index ask` uses when the clue has no suitable heading. The shortlist can be reranked with managed Ollama or an explicitly selected OpenRouter model. Set `BOOK_INDEX_EXAM_CUES` and `BOOK_INDEX_OLLAMA_MODEL` once to reuse a private cue file and installed local model with the folder-only command.
+
 ## Windows setup
 
 Run these commands from the `book_indexer` directory in PowerShell.
@@ -45,7 +58,7 @@ OCR requires Tesseract and the desired language data installed separately. Windo
 
 Encrypted PDFs prompt without echo. A successful password can unlock later files in the same run. Enter an empty password to skip a volume. Source PDFs are opened read-only by the build workflow.
 
-- `index.txt` groups locators by topic for printing.
+- `index.txt` and `index.docx` provide the compact alphabetical study index. Word uses one two-column table per letter. References use `1(42, 43) 7(18)`. The six named books retain numbers 1–6, and Workbook 1 and Workbook 2 become 7 and 8. A positive integer manifest alias can explicitly assign a book number. Other inputs fill unused numbers in input order. A reference marked `PDF` uses the physical page because the printed label could not be confirmed.
 - `index.csv` includes the one-based physical page, separate embedded and printed labels, evidence text, and the source URI with a `#page=N` fragment. Opening at that page depends on the PDF viewer. Bounding boxes use unrotated PyMuPDF page coordinates in points with a top-left origin.
 - `index.html` is a self-contained browser index. Search headings and evidence with exact headings first, or select **Search full page text** for words that did not become index entries. Expand **Evidence** to see the source line. Print from the browser for a two-column index with up to three references per heading. Printing from full-page search prints the compact index.
 - `index.json` contains the ranked reference rows for local integration.
@@ -54,6 +67,16 @@ Encrypted PDFs prompt without echo. A successful password can unlock later files
 - `index-bundle.zip` publishes the complete export set as one atomic file. The standalone exports remain convenient for browsing. Their hashes in the build report can identify a mixed set after an interrupted publication.
 
 Exports can contain source paths and excerpts. Keep private-collection exports outside this project when sharing it.
+
+The print index favors identifiers, technical wordbook terms, supported acronyms, real headings, and explicitly worded definitions. Generic page keywords and weak definition fragments are easier to inspect in the searchable index. Use `--broad` to include the broader set in Word and plain text. Recurring overlays at the same position are excluded from candidate generation.
+
+If you already have a useful index, pass it as a vocabulary guide. The print output focuses on matching headings and exact identifiers found in the supplied books. Page references are calculated from the current PDFs.
+
+```powershell
+book-index "C:\path\to\books" --reference-index "C:\path\to\existing-index.docx"
+```
+
+The reference can also be a pdf2index-style text file.
 
 ## OCR for scans, screenshots, and figures
 
