@@ -22,6 +22,12 @@ An exam lookup succeeds when a clue you can recall leads quickly to a source pag
 
 The first quality gate is 90% top-three on a representative held-out set, with results reported separately for exact identifiers, scenario cues, comparisons, and visual lookups. The synthetic regression set is useful for detecting extraction breakage. The representative benchmark must also test distractors, search time, and print size.
 
+## Match the pdf2index study workflow
+
+Use the saved pdf2index export as the reference for a dense alphabetical index. Compare it with the current focused print output and a broad profile on the same editions, volume order, and independently labeled cues. Record top-one and top-three recall, median manual lookup time, and printed page count for each output.
+
+The first extraction experiment is optional offline KeyBERT-style page-level keyword generation using the upstream embedding model. Measure it alongside the deterministic methods before choosing which signals to include in a broad print profile. Evaluate acronym expansion, title phrases, and page-level keyword coverage separately. Measure whether the correct page enters the shortlist before comparing CPU, local model, and OpenRouter reranking.
+
 ## Implementation and pilot status
 
 | Milestone | Available in the CLI | Still to verify or improve |

@@ -155,15 +155,26 @@ def page_link(row):
     return f'<a href="{escape(uri, quote=True)}">{label}</a>' if uri.startswith("file:") else label
 
 
-def write_html(stream, rows, pages):
-    stream.write(HEADER)
+def write_html(stream, rows, pages, *, commands=False, command_link=False):
+    header = HEADER
+    if commands:
+        header = (header.replace("Study index", "Command index")
+                  .replace("Search topics, identifiers, or evidence", "Search commands or source references")
+                  .replace('<div><label class="scope">', '<div hidden><label class="scope">'))
+    elif command_link:
+        header = header.replace("<h1>Study index</h1>",
+                                '<h1>Study index</h1>\n  <p><a href="command-index.html">Command index</a></p>')
+    stream.write(header)
+    if commands and not rows:
+        stream.write("<p>No supported commands found.</p>\n")
     for term, references in groupby(rows, key=lambda row: row["term"]):
-        stream.write(f"<article><h2>{escape(term)}</h2><ul>\n")
+        heading = f'<code style="white-space:pre-wrap">{escape(term)}</code>' if commands else escape(term)
+        stream.write(f"<article><h2>{heading}</h2><ul>\n")
         for rank, row in enumerate(references, 1):
             link = page_link(row)
             review = " · verify against the source" if row.get("needs_review") else ""
             metadata = escape(f'{row["role"]} · {row["source"]} · {row["methods"]}{review}')
-            extra = ' class="extra"' if rank > 3 else ""
+            extra = ' class="extra"' if rank > 3 and not commands else ""
             stream.write(f"<li{extra}>{link}<details><summary>Evidence</summary>"
                          f"<blockquote>{escape(row['evidence'])}</blockquote>"
                          f"<small>{metadata}</small></details></li>\n")

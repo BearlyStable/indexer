@@ -22,6 +22,7 @@ import pymupdf
 from .candidates import METHODS, Wordbooks
 from .cache import ExtractionCache, extraction_key
 from .cleaning import CLEANING_VERSION, clean_for_index
+from .command_index import command_rows
 from .evaluate import evaluate, key, legacy_references, lookup_rows, page_key
 from .html_export import locator, write_html
 from .native import extract, indexable_pages, line_evidence, merge_occurrences, occurrences
@@ -120,11 +121,18 @@ def atomic_write(path, writer, encoding="utf-8"):
             temporary.unlink(missing_ok=True)
 
 
-def export(output, rows, report, methods, search_pages, ocr, audit, broad, preferred):
+def export(output, rows, report, methods, search_pages, ocr, audit, broad, preferred, commands=None):
     def csv_output(stream):
         writer = csv.DictWriter(stream, FIELDS)
         writer.writeheader()
         writer.writerows(rows)
+
+    def command_csv(stream):
+        fields = ("command", "volume", "physical_page", "printed_label", "page_uri", "source",
+                  "ocr_confidence", "needs_review", "bbox")
+        writer = csv.DictWriter(stream, fields, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(dict(row, command=row["term"]) for row in commands)
 
     output.mkdir(parents=True, exist_ok=True)
     printable = list(entries(rows, report, broad, preferred))
@@ -140,18 +148,24 @@ def export(output, rows, report, methods, search_pages, ocr, audit, broad, prefe
         atomic_write(staging / "index.csv", csv_output, "utf-8-sig")
         atomic_write(staging / "index.txt", lambda stream: write_text(stream, printable, books))
         write_docx(staging / "index.docx", printable, books)
-        atomic_write(staging / "index.html", lambda stream: write_html(stream, rows, search_pages))
+        atomic_write(staging / "index.html",
+                     lambda stream: write_html(stream, rows, search_pages, command_link=commands is not None))
         atomic_write(staging / "index.json", lambda stream: json.dump(
             {"references": rows, "pages": search_pages}, stream, ensure_ascii=False))
         atomic_write(staging / "review.json", lambda stream: json.dump(
             {**audit, "uncertain_references": queue}, stream, ensure_ascii=False, indent=2))
         files = ("index.csv", "index.txt", "index.docx", "index.html", "index.json", "review.json")
+        if commands is not None:
+            atomic_write(staging / "command-index.html", lambda stream: write_html(stream, commands, [], commands=True))
+            atomic_write(staging / "command-index.csv", command_csv, "utf-8-sig")
+            files += ("command-index.html", "command-index.csv")
         digests = {}
         for name in files:
             with (staging / name).open("rb") as stream:
                 digests[name] = file_digest(stream, "sha256").hexdigest()
         atomic_write(staging / "build-report.json", lambda stream: json.dump(
             {"inputs": report, "references": len(rows), "printed_entries": len(printable),
+             "command_references": None if commands is None else len(commands),
              "methods": sorted(methods), "ranking_version": 2, "ocr": ocr_settings,
              "exports_sha256": digests}, stream, indent=2))
         published = (*files, "build-report.json")
@@ -164,6 +178,7 @@ def export(output, rows, report, methods, search_pages, ocr, audit, broad, prefe
 
 def build(args, methods, wordbooks, ocr, review, cache):
     report, rows, passwords, search_pages, uncertain = [], [], [], [], []
+    commands = [] if args.command_index else None
     settings = extraction_key(ocr) if cache else None
     cleaned_settings = extraction_key(ocr, CLEANING_VERSION) if settings and not args.no_clean else None
     if cache and settings is None:
@@ -204,6 +219,9 @@ def build(args, methods, wordbooks, ocr, review, cache):
                                     save=save if settings else None)
                     record["cache_hits"] = hits
                     rows.extend(list(occurrences(path, alias, digest, pages, methods, wordbooks)))
+                    if commands is not None:
+                        for page in pages:
+                            commands.extend(command_rows(path, alias, digest, page, page.lines))
                     uncertain.extend(line_evidence(path, alias, digest, page, line)
                                      for page in pages for line in page.lines if line.review)
                     search_pages.extend(dict(volume=alias, physical_page=page.number, printed_label=page.printed,
@@ -233,7 +251,9 @@ def build(args, methods, wordbooks, ocr, review, cache):
                                  for item in report for page in item.get("pages", [])
                                  if page["label_status"] in {"ambiguous", "conflict", "uncertain"}]
     preferred = {term.casefold() for term in wordbooks.terms.values()} if args.reference_index else None
-    export(args.output_dir, reviewed, report, methods, search_pages, ocr, audit, args.broad, preferred)
+    if commands is not None:
+        commands.sort(key=lambda row: (row["term"].casefold(), row["term"], row["volume"], row["physical_page"]))
+    export(args.output_dir, reviewed, report, methods, search_pages, ocr, audit, args.broad, preferred, commands)
     if args.exam_cues:
         exam_report(args, report)
     for item in report:
@@ -466,39 +486,51 @@ def add_legacy_mapping_options(parser):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="book-index",
-        epilog='Quick build: book-index "path/to/books" or book-index "path/to/books/*.pdf"',
+        description="Build, search, and compare study indexes from PDFs.",
+        epilog='Quick start: book-index "path/to/books" --open. See book-index build --help for build options.',
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    build_parser = commands.add_parser("build")
+    build_parser = commands.add_parser(
+        "build", help="build an index from PDFs or a collection manifest",
+        description="Build a subject index. The folder-first shortcut also enables auto OCR and caching.",
+    )
     build_parser.add_argument("pdf", nargs="*", help="PDF paths, folders, or quoted globs")
-    build_parser.add_argument("--manifest", type=Path)
-    build_parser.add_argument("--output-dir", type=Path, default=Path("index-output"))
-    build_parser.add_argument("--method", action="append", choices=METHODS,
+    build_parser.add_argument("--manifest", type=Path, help="TOML collection in place of PDF paths")
+    build_parser.add_argument("--output-dir", type=Path, default=Path("index-output"),
+                              help="write exports to this directory (default: ./index-output)")
+    build_parser.add_argument("--open", action="store_true", help="open the finished study index in your browser")
+    build_parser.add_argument("--command-index", action="store_true",
+                              help="also export supported local shell commands to searchable HTML and CSV")
+    indexing = build_parser.add_argument_group("Subject index and review")
+    indexing.add_argument("--method", action="append", choices=METHODS,
                               help="enable only selected methods (repeatable, default: all)")
-    build_parser.add_argument("--english-wordbook", action="append", type=Path, default=[])
-    build_parser.add_argument("--technical-wordbook", action="append", type=Path, default=[])
-    build_parser.add_argument("--reference-index", action="append", type=Path, default=[],
+    indexing.add_argument("--english-wordbook", action="append", type=Path, default=[],
+                          help="add an English vocabulary file (repeatable)")
+    indexing.add_argument("--technical-wordbook", action="append", type=Path, default=[],
+                          help="add a technical vocabulary file (repeatable)")
+    indexing.add_argument("--reference-index", action="append", type=Path, default=[],
                               help="use headings from an existing Word or pdf2index text index")
-    build_parser.add_argument("--review", type=Path, help="TOML editorial overrides")
-    caching = build_parser.add_mutually_exclusive_group()
+    indexing.add_argument("--review", type=Path, help="TOML editorial overrides")
+    indexing.add_argument("--broad", action="store_true", help="include lower-signal entries in text and Word")
+    extraction = build_parser.add_argument_group("Extraction and OCR")
+    extraction.add_argument("--no-clean", action="store_true", help="skip in-memory overlay cleaning")
+    caching = extraction.add_mutually_exclusive_group()
     caching.add_argument("--cache", type=Path, help="SQLite extraction cache path")
     caching.add_argument("--no-cache", action="store_true", help="disable the quick build cache")
-    recognition = build_parser.add_mutually_exclusive_group()
+    recognition = extraction.add_mutually_exclusive_group()
     recognition.add_argument("--ocr", action="store_true", help="OCR scans and image regions with local Tesseract")
     recognition.add_argument("--ocr-all", action="store_true", help="OCR every full page, including pages with native text")
     recognition.add_argument("--no-ocr", action="store_true", help="use selectable text only")
-    build_parser.add_argument("--open", action="store_true", help="open the finished study index in your browser")
-    build_parser.add_argument("--broad", action="store_true", help="include lower-signal entries in text and Word")
-    build_parser.add_argument("--no-clean", action="store_true", help="skip in-memory overlay cleaning")
-    build_parser.add_argument("--exam-cues", type=Path, help="evaluate a labeled lookup set after building")
-    build_parser.add_argument("--legacy-index", type=Path, help="compare this pdf2index text index in the exam report")
-    add_legacy_mapping_options(build_parser)
-    add_model_options(build_parser)
-    build_parser.add_argument("--ocr-languages", help="Tesseract languages joined with + (default: eng)")
-    build_parser.add_argument("--ocr-timeout", type=float, help="seconds per OCR attempt (default: 30)")
-    build_parser.add_argument("--ocr-dpi", type=int, help="initial render resolution (default: 200)")
-    build_parser.add_argument("--ocr-retry-dpi", type=int, help="retry resolution (default: 300, 0 disables)")
-    commands.add_parser("doctor")
+    extraction.add_argument("--ocr-languages", help="Tesseract languages joined with + (default: eng)")
+    extraction.add_argument("--ocr-timeout", type=float, help="seconds per OCR attempt (default: 30)")
+    extraction.add_argument("--ocr-dpi", type=int, help="initial render resolution (default: 200)")
+    extraction.add_argument("--ocr-retry-dpi", type=int, help="retry resolution (default: 300, 0 disables)")
+    comparison = build_parser.add_argument_group("Exam comparison (optional)")
+    comparison.add_argument("--exam-cues", type=Path, help="evaluate a labeled lookup set after building")
+    comparison.add_argument("--legacy-index", type=Path, help="compare this pdf2index text index in the exam report")
+    add_legacy_mapping_options(comparison)
+    add_model_options(comparison)
+    commands.add_parser("doctor", help="check PDF extraction, OCR, and the Windows PDF viewer")
     compare_parser = commands.add_parser("compare", help="compare a completed build with a pdf2index text index")
     compare_parser.add_argument("legacy_index", type=Path)
     compare_parser.add_argument("--output-dir", type=Path, default=Path("index-output"),
@@ -506,16 +538,16 @@ def main(argv=None):
     compare_parser.add_argument("--exam-cues", type=Path, help="optional labeled lookup cues")
     add_legacy_mapping_options(compare_parser)
     add_model_options(compare_parser)
-    clear_parser = commands.add_parser("clear-cache")
+    clear_parser = commands.add_parser("clear-cache", help="clear a local extraction cache")
     clear_parser.add_argument("cache", type=Path)
-    evaluate_parser = commands.add_parser("evaluate")
+    evaluate_parser = commands.add_parser("evaluate", help="score lookup results against labeled source pages")
     evaluate_parser.add_argument("targets", type=Path)
     evaluate_parser.add_argument("indices", nargs="+", type=Path)
     evaluate_parser.add_argument("--output", type=Path)
     evaluate_parser.add_argument("--ranking", choices=("exact", "lexical", "full-text"), default="exact")
     add_model_options(evaluate_parser)
     evaluate_parser.add_argument("--compare-cpu", action="store_true", help="include the CPU-only lexical baseline")
-    lookup_parser = commands.add_parser("lookup")
+    lookup_parser = commands.add_parser("lookup", help="return matching source references as JSON")
     lookup_parser.add_argument("index", type=Path)
     lookup_parser.add_argument("query")
     lookup_parser.add_argument("--ranking", choices=("exact", "lexical", "full-text"), default="lexical")
@@ -527,12 +559,12 @@ def main(argv=None):
     ask_parser.add_argument("--limit", type=int, default=3)
     add_model_options(ask_parser)
     ask_parser.set_defaults(ranking="full-text")
-    legacy_parser = commands.add_parser("import-legacy")
+    legacy_parser = commands.add_parser("import-legacy", help="convert a pdf2index text export to physical-page JSON")
     legacy_parser.add_argument("index", type=Path)
     legacy_parser.add_argument("--page-map", type=Path, required=True)
     add_legacy_mapping_options(legacy_parser)
     legacy_parser.add_argument("--output", type=Path, required=True)
-    crop_parser = commands.add_parser("crop")
+    crop_parser = commands.add_parser("crop", help="save the source region for an evidence ID")
     crop_parser.add_argument("pdf", type=Path)
     crop_parser.add_argument("--index", type=Path, required=True)
     crop_parser.add_argument("--evidence-id", required=True)
@@ -651,7 +683,8 @@ def main(argv=None):
     if quick and args.ollama_model:
         args.start_ollama = True
     generated = {"index.csv", "index.txt", "index.docx", "index.html", "index.json", "review.json",
-                 "build-report.json", "index-bundle.zip", "exam-report.json", "exam-report.txt"}
+                 "build-report.json", "index-bundle.zip", "exam-report.json", "exam-report.txt",
+                 "command-index.html", "command-index.csv"}
     output_paths = {(args.output_dir / name).resolve() for name in generated}
     for path in (args.legacy_index, args.exam_cues, *args.reference_index):
         if path and path.resolve() in output_paths:
@@ -683,6 +716,8 @@ def main(argv=None):
             mode = f"OCR ({ocr.language}) plus selectable text" if ocr else "selectable text"
             print(f"Building study index using {mode}...", flush=True)
         status = build(args, set(args.method or METHODS), wordbooks, ocr, review, cache)
+        if args.command_index:
+            print(f"Command index: {(args.output_dir / 'command-index.html').resolve()}")
         if quick or args.open:
             index = (args.output_dir / "index.html").resolve()
             print(f"{'Study index' if status == 0 else 'Partial study index'}: {index}")

@@ -35,6 +35,16 @@ Use the key at the start of the print index to match numbers to books. A referen
 
 Use `--broad` to widen the print index or `--reference-index "prior-index.docx"` to focus on headings from an existing two-column Word index or pdf2index text file. References are derived from the current PDFs. Use a [review TOML file](sample.review.toml) with `--review` to preserve aliases, exclusions, pins, and label corrections across builds. The `crop` command can render the source region for an evidence ID.
 
+## Build a separate command index
+
+```powershell
+book-index "C:\path\to\guides" --command-index --open
+```
+
+`--command-index` adds searchable and printable `command-index.html` and an editable `command-index.csv` to the regular build. Open **Command index** from the study index or the terminal path. Each reference links to the physical PDF page and identifies the source as native text or OCR.
+
+The extractor recognizes single-line local inspection commands such as `ls -la`, `cat ./notes.txt`, and `Get-Content ".\notes.txt"`. It preserves arguments and quotes from extraction. Use the source link to verify OCR punctuation before copying. The command index covers a fixed set of local file and directory inspection commands.
+
 ## Compare with pdf2index
 
 Use an existing pdf2index text export from the same PDF editions and order used to produce it. The comparison can run against a completed Book Indexer build.
@@ -59,6 +69,20 @@ You can also pass `--exam-cues` and `--legacy-index` during a build. With a sing
 - Quick builds cache page extraction locally. Use `--no-cache` to disable the cache or `book-index clear-cache index-output/extraction.sqlite3` to clear it. Treat the cache and generated indexes as private whenever the PDFs are private.
 - A partial build returns a nonzero status and records affected inputs in the build report. Fix the failing inputs and rerun with the same cache to reuse completed extraction.
 - Lookup is local by default. For optional reranking, pass `--ollama-model "<installed-model>"` to `ask`, or add `--start-ollama` when running `compare`. An explicit `--openrouter-model` uses `OPENROUTER_API_KEY` and sends the cue and shortlisted excerpts to the provider. See command help for model and OCR options.
+
+### Use OpenRouter from PowerShell
+
+Create a key in [OpenRouter](https://openrouter.ai/settings/keys) and choose an available model ID. Enter the key at the hidden prompt to set it for this PowerShell session.
+
+```powershell
+$env:OPENROUTER_API_KEY = [System.Net.NetworkCredential]::new(
+    "", (Read-Host "OpenRouter API key" -AsSecureString)
+).Password
+book-index ask "your clue" --openrouter-model "<provider/model>"
+Remove-Item Env:OPENROUTER_API_KEY
+```
+
+OpenRouter reranks up to 12 already retrieved references for a lookup. Normal index generation runs locally, and the model uses page references from the local build. Use a synthetic index for your first hosted test.
 
 ## Verify a checkout
 

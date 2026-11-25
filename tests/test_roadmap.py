@@ -1,4 +1,5 @@
 import contextlib
+import csv
 import hashlib
 import io
 import json
@@ -13,6 +14,7 @@ import pymupdf
 
 from book_indexer.cli import main
 from book_indexer.cleaning import remove_license_overlay
+from book_indexer.command_index import command_rows
 from book_indexer.native import Page, resolve_folio
 from book_indexer.ocr import Line
 from book_indexer.evaluate import evaluate, legacy_references, lookup_rows
@@ -21,6 +23,15 @@ from book_indexer.rerank import LocalReranker, OpenRouterReranker
 
 
 class RoadmapTests(unittest.TestCase):
+    def test_command_index_reassembles_aligned_ocr_fragments_for_review(self):
+        tool = Line("cat", (10, 100, 25, 110), 10, False, "ocr-page", 95)
+        argument = Line("./notes.txt", (30, 101, 75, 111), 10, False, "ocr-page", 83)
+        next_line = Line("./other.txt", (30, 121, 75, 131), 10, False, "ocr-page", 99)
+        page = Page(1, "", "", "missing", [tool, argument, next_line], set())
+        rows = list(command_rows(Path("guide.pdf").resolve(), "Guide", "fixture", page, page.lines))
+        self.assertEqual([(row["term"], row["needs_review"], row["ocr_confidence"]) for row in rows],
+                         [("cat ./notes.txt", True, 83)])
+
     def test_image_region_digits_cannot_replace_printed_page(self):
         native = Line("12", (10, 100, 24, 110), 10, True)
         image = Line("99", (40, 100, 54, 110), 10, True, "ocr-region")
@@ -135,6 +146,45 @@ class RoadmapTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as stdout:
                 self.assertEqual(main(["ask", "Event ID 4624", "--index", str(output / "index.json")]), 0)
             self.assertIn("Event ID 4624 | audit PDF p. 1", stdout.getvalue())
+
+    def test_optional_command_index_preserves_arguments_and_source_pages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "Guide.pdf"
+            lines = (
+                '$ head -n 5 "meeting notes.txt"',
+                '$ head -n 5 "meeting notes.txt"',
+                "cat ./notes.txt",
+                "head is used to show the start of a file",
+                "$ cat ./notes.txt | wc -l",
+            )
+            with pymupdf.open() as document:
+                page = document.new_page()
+                for y, line in enumerate(lines, 10):
+                    page.insert_text((60, y * 15), line)
+                document.new_page().insert_text((60, 150), 'PS C:\\Study> Get-Content ".\\notes.txt"')
+                document.save(source)
+            plain = root / "plain"
+            command = root / "commands"
+            self.assertEqual(main(["build", str(source), "--output-dir", str(plain)]), 0)
+            self.assertFalse((plain / "command-index.csv").exists())
+            self.assertEqual(main([str(source), "--no-ocr", "--command-index", "--output-dir", str(command)]), 0)
+            for name in ("index.csv", "index.json"):
+                self.assertEqual((command / name).read_bytes(), (plain / name).read_bytes())
+            with (command / "command-index.csv").open(encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual({(row["command"], row["physical_page"]) for row in rows}, {
+                ('head -n 5 "meeting notes.txt"', "1"),
+                ("cat ./notes.txt", "1"),
+                ('Get-Content ".\\notes.txt"', "2"),
+            })
+            self.assertEqual(len(rows), 3)
+            for row in rows:
+                self.assertEqual(row["page_uri"], f'{source.resolve().as_uri()}#page={row["physical_page"]}')
+            self.assertIn('href="command-index.html"', (command / "index.html").read_text(encoding="utf-8"))
+            with ZipFile(command / "index-bundle.zip") as bundle:
+                self.assertIn("command-index.html", bundle.namelist())
+                self.assertIn("command-index.csv", bundle.namelist())
 
     def test_resume_from_last_completed_page(self):
         with tempfile.TemporaryDirectory() as directory:
