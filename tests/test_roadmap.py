@@ -70,7 +70,21 @@ class RoadmapTests(unittest.TestCase):
             report = json.loads((output / "exam-report.json").read_text(encoding="utf-8"))
             self.assertEqual(report["legacy_unresolved"], 0)
             self.assertEqual(report["print_heading_overlap"]["both"], 1)
+            self.assertEqual(report["citation_overlap"]["both"], 1)
             self.assertEqual({item["index"] for item in report["comparisons"]}, {"pdf2index", "book-indexer"})
+            self.assertEqual(main(["compare", str(books / "index.txt"), "--output-dir", str(output),
+                                   "--exam-cues", str(cues), "--volume", "1=Book 1"]), 0)
+            compared = json.loads((output / "exam-report.json").read_text(encoding="utf-8"))
+            self.assertEqual([(item["index"], item["ranking"], item["lookups"][0]["rank"])
+                              for item in compared["comparisons"]],
+                             [(item["index"], item["ranking"], item["lookups"][0]["rank"])
+                              for item in report["comparisons"]])
+            (books / "index.txt").write_text("Event ID 4624: 1(12)\nUnmapped heading: 1(99)\n", encoding="utf-8")
+            self.assertEqual(main(["compare", str(books / "index.txt"), "--output-dir", str(output)]), 0)
+            report = json.loads((output / "exam-report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["legacy_unresolved"], 1)
+            self.assertEqual(report["print_heading_overlap"]["pdf2index_only"], 1)
+            self.assertEqual(report["comparisons"], [])
 
     def test_print_index_books_workbooks_and_noise(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -83,12 +97,13 @@ class RoadmapTests(unittest.TestCase):
                         page.insert_text((60, 160), "Event ID 4624" if number == 1 else "Labeled audit record")
                         page.insert_text((60, 185), "Licensed To: Synthetic Name")
                         page.insert_text((60, 250), "QZMARKER123")
-                        page.insert_text((270, 810), str(number + 10))
+                        page.insert_text((270, 810), "11" if number == 5 and "Workbook" in path.name else str(number + 10))
                     document.save(path)
             output = root / "output"
             self.assertEqual(main(["build", *map(str, paths), "--output-dir", str(output)]), 0)
             text = (output / "index.txt").read_text(encoding="utf-8")
-            self.assertIn("E\nEvent ID 4624: 2(11) 7(11)", text)
+            self.assertIn("7 — Sample - Workbook 1_99", text)
+            self.assertIn("E\nEvent ID 4624: 2(11) 7(PDF 1)", text)
             self.assertNotIn("Synthetic Name", text)
             self.assertNotIn("QZMARKER123", (output / "index.csv").read_text(encoding="utf-8-sig"))
             with ZipFile(output / "index.docx") as word:
@@ -96,7 +111,7 @@ class RoadmapTests(unittest.TestCase):
                 xml = ET.fromstring(word.read("word/document.xml"))
                 text_runs = [node.text for node in xml.findall(".//{*}t")]
                 self.assertIn("E", text_runs)
-                self.assertIn("2(11) 7(11)", text_runs)
+                self.assertIn("2(11) 7(PDF 1)", text_runs)
             self.assertIn("Event ID 4624", list(reference_terms(output / "index.docx")))
 
     def test_quick_folder_build_and_ask_without_ocr_installed(self):
@@ -306,3 +321,6 @@ printed_label = "A-1"
             self.assertEqual([(row["term"], row["physical_page"]) for row in data["references"]],
                              [("Alpine snowpack", 2)])
             self.assertEqual(data["unresolved"], 3)
+            offset = legacy_references(legacy, report, ["1=Guide"], "pdf2index-0.1.0")
+            self.assertEqual([row["physical_page"] for row in offset["references"]], [4])
+            self.assertEqual(offset["unresolved"], 3)

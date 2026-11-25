@@ -22,7 +22,7 @@ import pymupdf
 from .candidates import METHODS, Wordbooks
 from .cache import ExtractionCache, extraction_key
 from .cleaning import CLEANING_VERSION, clean_for_index
-from .evaluate import evaluate, legacy_references, lookup_rows
+from .evaluate import evaluate, key, legacy_references, lookup_rows, page_key
 from .html_export import locator, write_html
 from .native import extract, indexable_pages, line_evidence, merge_occurrences, occurrences
 from .ocr import OCRSettings, available_languages, find_tesseract
@@ -128,6 +128,9 @@ def export(output, rows, report, methods, search_pages, ocr, audit, broad, prefe
 
     output.mkdir(parents=True, exist_ok=True)
     printable = list(entries(rows, report, broad, preferred))
+    numbers = book_numbers(report)
+    books = sorted((numbers[Path(item["input"]).as_uri()], item["volume"])
+                   for item in report if "pages" in item)
     ocr_settings = (dict(language=ocr.language, dpi=ocr.dpi, retry_dpi=ocr.retry_dpi,
                          timeout=ocr.timeout, mode="full-page" if ocr.full_page else "hybrid")
                     if ocr else None)
@@ -135,8 +138,8 @@ def export(output, rows, report, methods, search_pages, ocr, audit, broad, prefe
     with TemporaryDirectory(dir=output) as temporary:
         staging = Path(temporary)
         atomic_write(staging / "index.csv", csv_output, "utf-8-sig")
-        atomic_write(staging / "index.txt", lambda stream: write_text(stream, printable))
-        write_docx(staging / "index.docx", printable)
+        atomic_write(staging / "index.txt", lambda stream: write_text(stream, printable, books))
+        write_docx(staging / "index.docx", printable, books)
         atomic_write(staging / "index.html", lambda stream: write_html(stream, rows, search_pages))
         atomic_write(staging / "index.json", lambda stream: json.dump(
             {"references": rows, "pages": search_pages}, stream, ensure_ascii=False))
@@ -373,44 +376,69 @@ def exam_report(args, report):
     legacy = args.legacy_index
     if legacy is None:
         legacy = next((path for path in args.reference_index if path.suffix.casefold() == ".txt"), None)
+    input_paths = {path.resolve() for path in (legacy, args.exam_cues) if path}
+    if input_paths & {
+        (args.output_dir / name).resolve() for name in ("exam-report.txt", "exam-report.json")
+    }:
+        raise ValueError("Comparison inputs must differ from the comparison outputs")
     with TemporaryDirectory() as temporary:
         paths = [index]
         unresolved = None
         headings = None
+        citations = None
+        mappings = None
         if legacy is not None:
             indexed = [item for item in report if "pages" in item]
             numbers = book_numbers(report)
-            mappings = [f'{numbers[Path(item["input"]).as_uri()]}={item["volume"]}' for item in indexed]
-            converted = legacy_references(legacy, args.output_dir / "build-report.json", mappings)
+            mappings = args.volume or [
+                f'{numbers[Path(item["input"]).as_uri()]}={item["volume"]}' for item in indexed
+            ]
+            converted = legacy_references(legacy, args.output_dir / "build-report.json", mappings,
+                                          args.legacy_locators)
             unresolved = converted["unresolved"]
-            old_terms = {row["term"].casefold() for row in converted["references"]}
-            new_terms = {term.casefold() for term in reference_terms(args.output_dir / "index.txt")}
+            old_terms = set(converted["headings"])
+            new_terms = {key(term) for term in reference_terms(args.output_dir / "index.txt")}
             headings = {"both": len(old_terms & new_terms), "pdf2index_only": len(old_terms - new_terms),
                         "book_indexer_only": len(new_terms - old_terms)}
+            current = json.loads(index.read_text(encoding="utf-8"))
+            old_pairs = {(key(row["term"]), page_key(row)) for row in converted["references"]}
+            new_pairs = {(key(row["term"]), page_key(row)) for row in current["references"]}
+            citations = {"both": len(old_pairs & new_pairs), "pdf2index_only": len(old_pairs - new_pairs),
+                         "book_indexer_only": len(new_pairs - old_pairs)}
             path = Path(temporary) / "pdf2index.json"
             atomic_write(path, lambda stream: json.dump(converted, stream))
             paths.insert(0, path)
         comparisons = []
-        for ranking in ("exact", "lexical"):
-            for result in evaluate(args.exam_cues, paths, ranking):
-                result["index"] = "book-indexer" if result["index"] == str(index) else "pdf2index"
-                comparisons.append(result)
-        full_text = evaluate(args.exam_cues, [index], "full-text")
-        full_text[0]["index"] = "book-indexer"
-        comparisons.extend(full_text)
-        with model_context(args) as reranker:
-            if reranker:
-                comparison = evaluate(args.exam_cues, [index], "full-text", reranker)[0]
-                comparison["index"] = "book-indexer"
-                comparisons.append(comparison)
+        if args.exam_cues:
+            for ranking in ("exact", "lexical"):
+                for result in evaluate(args.exam_cues, paths, ranking):
+                    result["index"] = "book-indexer" if result["index"] == str(index) else "pdf2index"
+                    comparisons.append(result)
+            full_text = evaluate(args.exam_cues, [index], "full-text")
+            full_text[0]["index"] = "book-indexer"
+            comparisons.extend(full_text)
+            with model_context(args) as reranker:
+                if reranker:
+                    comparison = evaluate(args.exam_cues, [index], "full-text", reranker)[0]
+                    comparison["index"] = "book-indexer"
+                    comparisons.append(comparison)
         atomic_write(args.output_dir / "exam-report.json", lambda stream: json.dump(
-            {"legacy_unresolved": unresolved, "print_heading_overlap": headings, "comparisons": comparisons},
+            {"legacy_locator_mode": args.legacy_locators if legacy else None,
+             "legacy_volumes": mappings, "legacy_unresolved": unresolved, "print_heading_overlap": headings,
+             "citation_overlap": citations, "comparisons": comparisons},
             stream, ensure_ascii=False, indent=2))
 
         def summary(stream):
             stream.write("Exam lookup comparison\n")
             if unresolved is not None:
+                stream.write(f"Legacy locator mode: {args.legacy_locators}\n")
+                stream.write(f"Mapped legacy references: {len(converted['references'])}\n")
                 stream.write(f"Unresolved legacy references: {unresolved}\n")
+                stream.write(f"Print headings: {headings['both']} shared, {headings['pdf2index_only']} legacy only, "
+                             f"{headings['book_indexer_only']} book-indexer only\n")
+                stream.write(f"Heading and physical-page pairs: {citations['both']} shared, "
+                             f"{citations['pdf2index_only']} legacy only, "
+                             f"{citations['book_indexer_only']} book-indexer only\n")
             for item in comparisons:
                 rankings = item["summary"]
                 model = f' + {item["model"]}' if item["model"] else ""
@@ -426,6 +454,13 @@ def exam_report(args, report):
 
         atomic_write(args.output_dir / "exam-report.txt", summary)
         print(f"Exam comparison: {(args.output_dir / 'exam-report.txt').resolve()}")
+
+
+def add_legacy_mapping_options(parser):
+    parser.add_argument("--volume", action="append", metavar="NUMBER=ALIAS",
+                        help="map a legacy book number to a build volume (repeatable)")
+    parser.add_argument("--legacy-locators", choices=("printed", "pdf2index-0.1.0"), default="printed",
+                        help="use printed labels or the published pdf2index 0.1.0 page offset")
 
 
 def main(argv=None):
@@ -457,12 +492,20 @@ def main(argv=None):
     build_parser.add_argument("--no-clean", action="store_true", help="skip in-memory overlay cleaning")
     build_parser.add_argument("--exam-cues", type=Path, help="evaluate a labeled lookup set after building")
     build_parser.add_argument("--legacy-index", type=Path, help="compare this pdf2index text index in the exam report")
+    add_legacy_mapping_options(build_parser)
     add_model_options(build_parser)
     build_parser.add_argument("--ocr-languages", help="Tesseract languages joined with + (default: eng)")
     build_parser.add_argument("--ocr-timeout", type=float, help="seconds per OCR attempt (default: 30)")
     build_parser.add_argument("--ocr-dpi", type=int, help="initial render resolution (default: 200)")
     build_parser.add_argument("--ocr-retry-dpi", type=int, help="retry resolution (default: 300, 0 disables)")
     commands.add_parser("doctor")
+    compare_parser = commands.add_parser("compare", help="compare a completed build with a pdf2index text index")
+    compare_parser.add_argument("legacy_index", type=Path)
+    compare_parser.add_argument("--output-dir", type=Path, default=Path("index-output"),
+                                help="directory containing the completed build")
+    compare_parser.add_argument("--exam-cues", type=Path, help="optional labeled lookup cues")
+    add_legacy_mapping_options(compare_parser)
+    add_model_options(compare_parser)
     clear_parser = commands.add_parser("clear-cache")
     clear_parser.add_argument("cache", type=Path)
     evaluate_parser = commands.add_parser("evaluate")
@@ -487,7 +530,7 @@ def main(argv=None):
     legacy_parser = commands.add_parser("import-legacy")
     legacy_parser.add_argument("index", type=Path)
     legacy_parser.add_argument("--page-map", type=Path, required=True)
-    legacy_parser.add_argument("--volume", action="append", required=True)
+    add_legacy_mapping_options(legacy_parser)
     legacy_parser.add_argument("--output", type=Path, required=True)
     crop_parser = commands.add_parser("crop")
     crop_parser.add_argument("pdf", type=Path)
@@ -505,6 +548,15 @@ def main(argv=None):
         print(f"Python {sys.version.split()[0]}\nPyMuPDF {version('PyMuPDF')}\nNative PDF extraction available")
         describe_ocr()
         describe_pdf_viewer()
+        return 0
+    if args.command == "compare":
+        try:
+            if not args.exam_cues and (args.ollama_model or args.openrouter_model or args.start_ollama):
+                raise ValueError("Model comparison requires --exam-cues")
+            report = json.loads((args.output_dir / "build-report.json").read_text(encoding="utf-8"))
+            exam_report(args, report["inputs"])
+        except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:
+            parser.exit(2, f"Could not compare indices: {error}\n")
         return 0
     if args.command == "clear-cache":
         if args.cache.exists():
@@ -565,7 +617,9 @@ def main(argv=None):
         try:
             if args.output.resolve() in {args.index.resolve(), args.page_map.resolve()}:
                 raise ValueError("Legacy output must differ from all input files")
-            result = legacy_references(args.index, args.page_map, args.volume)
+            if not args.volume:
+                raise ValueError("Provide at least one --volume NUMBER=ALIAS mapping")
+            result = legacy_references(args.index, args.page_map, args.volume, args.legacy_locators)
             atomic_write(args.output, lambda stream: json.dump(result, stream, ensure_ascii=False))
             print(f'{len(result["references"])} legacy references mapped, {result["unresolved"]} unresolved')
         except (OSError, KeyError, TypeError, ValueError, AttributeError) as error:
@@ -596,6 +650,13 @@ def main(argv=None):
         args.ollama_model = os.environ.get("BOOK_INDEX_OLLAMA_MODEL")
     if quick and args.ollama_model:
         args.start_ollama = True
+    generated = {"index.csv", "index.txt", "index.docx", "index.html", "index.json", "review.json",
+                 "build-report.json", "index-bundle.zip", "exam-report.json", "exam-report.txt"}
+    output_paths = {(args.output_dir / name).resolve() for name in generated}
+    for path in (args.legacy_index, args.exam_cues, *args.reference_index):
+        if path and path.resolve() in output_paths:
+            parser.error("Comparison and reference inputs must be outside the generated export paths. "
+                         "Choose a different --output-dir.")
     try:
         reference = [term for path in args.reference_index for term in reference_terms(path)]
         if args.reference_index and not reference:
@@ -608,10 +669,7 @@ def main(argv=None):
     except (RuntimeError, ValueError) as error:
         parser.exit(2, f"Could not configure OCR: {error}\n")
     try:
-        if args.cache and args.cache.resolve().parent == args.output_dir.resolve() and args.cache.name in {
-            "index.csv", "index.txt", "index.docx", "index.html", "index.json", "review.json", "build-report.json",
-            "index-bundle.zip", "exam-report.json", "exam-report.txt",
-        }:
+        if args.cache and args.cache.resolve() in output_paths:
             raise ValueError("Cache path must differ from the generated export files")
         review = Review(args.review)
     except (OSError, ValueError) as error:

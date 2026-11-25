@@ -19,7 +19,7 @@ def page_key(row):
     return row["volume"], row["physical_page"]
 
 
-def legacy_references(index_path, report_path, mappings):
+def legacy_references(index_path, report_path, mappings, locator_mode="printed"):
     data = json.loads(report_path.read_text(encoding="utf-8"))
     aliases = {}
     for mapping in mappings:
@@ -36,17 +36,22 @@ def legacy_references(index_path, report_path, mappings):
             raise ValueError(f"Expected a unique indexed volume for {alias}")
         by_label = defaultdict(list)
         for page in matches[0]["pages"]:
-            if page["label_status"] in {"detected", "override"} and page["printed_label"]:
+            if locator_mode == "pdf2index-0.1.0":
+                if page["physical_page"] >= 3:
+                    by_label[str(page["physical_page"] - 2)].append(page["physical_page"])
+            elif page["label_status"] in {"detected", "override"} and page["printed_label"]:
                 by_label[page["printed_label"].casefold()].append(page["physical_page"])
         pages[alias] = {label: values[0] for label, values in by_label.items() if len(values) == 1}
     references = []
     seen = set()
     unresolved = 0
+    headings = set()
     for line in index_path.read_text(encoding="utf-8-sig").splitlines():
         match = re.match(r"^(.+?):\s+(?=\d+\()", line)
         if not match:
             continue
         term = match[1]
+        headings.add(key(term))
         for volume, labels in re.findall(r"(\d+)\(([^)]+)\)", line[match.end():]):
             alias = aliases.get(int(volume))
             for label in map(str.strip, labels.split(",")):
@@ -59,7 +64,7 @@ def legacy_references(index_path, report_path, mappings):
                     seen.add(identity)
                     references.append(dict(term=term, volume=alias, physical_page=physical,
                                            evidence="", score=0, source="legacy"))
-    return dict(references=references, unresolved=unresolved)
+    return dict(references=references, unresolved=unresolved, headings=sorted(headings))
 
 
 @lru_cache(maxsize=256)

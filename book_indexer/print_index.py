@@ -110,6 +110,11 @@ def reference_terms(path):
 
 def entries(rows, report, broad=False, preferred=None):
     numbers = book_numbers(report)
+    labels = {
+        Path(item["input"]).as_uri(): Counter(page["printed_label"].casefold() for page in item["pages"]
+                                               if page["printed_label"])
+        for item in report if "pages" in item
+    }
     frequency = Counter(row["term"] for row in rows)
     headings = {row["term"] for row in rows if row["role"] == "heading"}
     grouped = defaultdict(lambda: defaultdict(dict))
@@ -123,7 +128,8 @@ def entries(rows, report, broad=False, preferred=None):
         number = numbers[source]
         physical = row["physical_page"]
         label = row["printed_label"]
-        if not label or row["label_status"] not in {"detected", "override"}:
+        if (not label or row["label_status"] not in {"detected", "override"}
+                or labels[source][label.casefold()] > 1):
             label = f"PDF {physical}"
         grouped[row["term"]][number][physical] = label
     for term, books in sorted(grouped.items(), key=lambda pair: (section(pair[0]), pair[0].casefold())):
@@ -133,7 +139,12 @@ def entries(rows, report, broad=False, preferred=None):
         )
 
 
-def write_text(stream, rows):
+def write_text(stream, rows, books=()):
+    if books:
+        stream.write("Books\n")
+        for number, alias in books:
+            stream.write(f"{number} — {alias}\n")
+        stream.write("\nPDF marks a physical page.\n\n")
     current = None
     for letter, term, references in rows:
         if letter != current:
@@ -164,11 +175,13 @@ def paragraph(parent, value, size=20, bold=False, keep=False):
     element(run, "t").text = re.sub(r"[\x00-\x08\x0b-\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", "", value)
 
 
-def write_docx(path, rows):
+def write_docx(path, rows, books=()):
     document = ET.Element(f"{{{W}}}document")
     body = element(document, "body")
     paragraph(body, "Index", 34, True)
     paragraph(body, "References use book number (page). PDF marks a physical page.", 18)
+    for number, alias in books:
+        paragraph(body, f"{number} — {alias}", 18)
     current = None
     for letter, term, references in rows:
         if letter != current:
