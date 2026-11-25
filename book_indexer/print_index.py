@@ -1,6 +1,9 @@
 """Compact book-and-page references for text and Word study indexes."""
 
 from collections import Counter, defaultdict
+from dataclasses import dataclass
+from itertools import groupby
+from operator import attrgetter, itemgetter
 from pathlib import Path
 import re
 import unicodedata
@@ -17,6 +20,7 @@ target test tool usage use user value window work workbook
 LOW_SIGNAL = re.compile(r"^(?:this|these|those|you|your|we|our|see|click|follow|use|run|open|here|then)\b", re.I)
 EXPLICIT_DEFINITION = re.compile(r"\b(?:means|refers to|denotes|is (?:defined as|called|known as|referred to as))\b", re.I)
 EXACT_LOOKUPS = {"event ID", "sid", "cve", "mitre technique", "port", "http status"}
+SUBSTANTIVE_ROLES = {"definition", "default", "comparison", "acronym expansion", "heading", "image label", "scan label"}
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 ET.register_namespace("w", W)
 
@@ -51,13 +55,14 @@ def book_numbers(report):
     return numbered
 
 
-def useful(row, term_frequency, headings):
+def useful(row, term_frequency, headings, preferred):
     role = row["role"]
     if row.get("pinned"):
         return True
     if row["needs_review"]:
         return False
-    if "identifiers" in row["methods"].split(";") or "wordbooks" in row["methods"].split(";"):
+    methods = row["methods"].split(";")
+    if role in EXACT_LOOKUPS:
         return True
     term = row["term"].strip()
     words = term.split()
@@ -65,14 +70,24 @@ def useful(row, term_frequency, headings):
             or LOW_SIGNAL.match(term) or term.casefold() in FILLER or "@" in term
             or re.fullmatch(r"[0-9a-f]{12,}", term, re.I)):
         return False
-    if role in {"page keyword", "definition description"}:
+    if role == "definition description":
         return False
+    if role in {"page keyword", "semantic page keyword"}:
+        return preferred is not None and term.casefold() in preferred
     if role == "definition" and not (term in headings or EXPLICIT_DEFINITION.search(row["evidence"])):
         return False
     if role == "technical token" and term.isalnum() and term_frequency[term] < 2:
-        return re.search(rf"\(\s*{re.escape(term)}\s*\)", row["evidence"]) is not None
+        token = re.escape(term)
+        if re.search(rf"\(\s*{token}\s*\)", row["evidence"]):
+            return True
+        # A one-off alphanumeric code can be a lookup target when the text explicitly labels it.
+        return any(c.isdigit() for c in term) and re.search(
+            rf"\b(?:code|identifier)(?:\s*[:=]\s*|\s+){token}(?![\w-]|\.\w)", row["evidence"], re.I
+        ) is not None
     if role == "heading" and (term.endswith((".", "?", "!")) or re.search(r"[,;]\s", term)):
         return False
+    if preferred is not None and term.casefold() not in preferred and role not in SUBSTANTIVE_ROLES:
+        return "identifiers" in methods
     return True
 
 
@@ -108,84 +123,141 @@ def reference_terms(path):
             yield term
 
 
-def entries(rows, report, broad=False, preferred=None):
-    numbers = book_numbers(report)
-    labels = {
-        Path(item["input"]).as_uri(): Counter(page["printed_label"].casefold() for page in item["pages"]
-                                               if page["printed_label"])
-        for item in report if "pages" in item
-    }
+def focused_rows(rows, preferred):
     frequency = Counter(row["term"] for row in rows)
-    headings = {row["term"] for row in rows if row["role"] == "heading"}
-    grouped = defaultdict(lambda: defaultdict(dict))
-    for row in rows:
-        if not broad and not useful(row, frequency, headings):
-            continue
-        if (not broad and preferred is not None and not row.get("pinned")
-                and row["term"].casefold() not in preferred and row["role"] not in EXACT_LOOKUPS):
-            continue
-        source = row["page_uri"].split("#page=", 1)[0]
-        number = numbers[source]
-        physical = row["physical_page"]
-        label = row["printed_label"]
-        if (not label or row["label_status"] not in {"detected", "override"}
-                or labels[source][label.casefold()] > 1):
-            label = f"PDF {physical}"
-        grouped[row["term"]][number][physical] = label
-    for term, books in sorted(grouped.items(), key=lambda pair: (section(pair[0]), pair[0].casefold())):
-        yield section(term), term, " ".join(
-            f"{number}({', '.join(label for _, label in sorted(pages.items()))})"
-            for number, pages in sorted(books.items())
-        )
+    headings = {row["term"] for row in rows if "heading" in row.get("roles", row["role"]).split(";")}
+    selected = [row for row in rows if useful(row, frequency, headings, preferred)]
+    explained = {
+        row["term"] for row in selected if row["role"] in {"definition", "default", "comparison"}
+    }
+    for row in selected:
+        passing = row["role"] in {"technical term", "technical token", "page keyword"}
+        if row.get("pinned") or row["term"] not in explained or not passing:
+            yield row
 
 
-def write_text(stream, rows, books=()):
-    if books:
+@dataclass(frozen=True)
+class PrintPage:
+    book: int
+    volume: str
+    physical_page: int
+    label: str
+    bold: bool
+
+
+@dataclass
+class PrintIndex:
+    books: list[tuple[int, str]]
+    headings: dict[str, list[PrintPage]]
+
+    def rows(self):
+        for term, pages in self.headings.items():
+            yield section(term), term, list(reference_runs(pages))
+
+    def page_map(self):
+        """Keep physical identities in exactly the order seen on paper."""
+        return {term: [dict(volume=page.volume, physical_page=page.physical_page, bold=page.bold) for page in pages]
+                for term, pages in self.headings.items()}
+
+
+def reference_runs(pages):
+    fragments = []
+    for book, group in groupby(pages, attrgetter("book")):
+        fragments.append((f"{' ' if fragments else ''}{book}(", False))
+        for index, page in enumerate(group):
+            if index:
+                fragments.append((", ", False))
+            fragments.append((page.label, page.bold))
+        fragments.append((")", False))
+    for bold, run in groupby(fragments, itemgetter(1)):
+        yield "".join(text for text, _ in run), bold
+
+
+def build_print_index(rows, report, broad=False, preferred=None):
+    """Select and order the already merged, one-row-per-heading-and-page evidence."""
+    numbers = book_numbers(report)
+    books = []
+    labels = {}
+    for item in report:
+        if "pages" in item:
+            uri = Path(item["input"]).as_uri()
+            books.append((numbers[uri], item["volume"]))
+            labels[uri] = Counter(page["printed_label"].casefold() for page in item["pages"] if page["printed_label"])
+
+    grouped = defaultdict(list)
+    for row in rows if broad else focused_rows(rows, preferred):
+        grouped[row["term"]].append(row)
+
+    headings = {}
+    for term in sorted(grouped, key=lambda term: (section(term), term.casefold())):
+        pages = []
+        evidence = grouped[term]
+        pinned = any(row.get("pinned") for row in evidence)
+        scores = {row["score"] for row in evidence}
+        best = max(scores) if len(scores) > 1 else None
+        for row in evidence:
+            uri = row["page_uri"].partition("#page=")[0]
+            label = row["printed_label"]
+            if not label or row["label_status"] not in {"detected", "override"} or labels[uri][label.casefold()] > 1:
+                label = f"PDF {row['physical_page']}"
+            bold = bool(row.get("pinned")) if pinned else row["score"] == best
+            pages.append(PrintPage(numbers[uri], row["volume"], row["physical_page"], label, bold))
+        headings[term] = sorted(pages, key=attrgetter("book", "physical_page"))
+    return PrintIndex(sorted(books), headings)
+
+
+def write_text(stream, index):
+    if index.books:
         stream.write("Books\n")
-        for number, alias in books:
+        for number, alias in index.books:
             stream.write(f"{number} — {alias}\n")
         stream.write("\nPDF marks a physical page.\n\n")
     current = None
-    for letter, term, references in rows:
+    for letter, term, runs in index.rows():
         if letter != current:
             if current is not None:
                 stream.write("\n")
             stream.write(f"{letter}\n")
             current = letter
-        stream.write(f"{term}: {references}\n")
+        stream.write(f"{term}: {''.join(text for text, _ in runs)}\n")
 
 
 def element(parent, tag, **attrs):
     return ET.SubElement(parent, f"{{{W}}}{tag}", {f"{{{W}}}{key}": str(value) for key, value in attrs.items()})
 
 
-def paragraph(parent, value, size=20, bold=False, keep=False):
+def paragraph(parent, value, size=20, bold=False, keep_next=False):
     p = element(parent, "p")
     properties = element(p, "pPr")
-    if keep:
+    if keep_next:
         element(properties, "keepNext")
     element(properties, "spacing", after=55)
-    if keep:
-        element(properties, "outlineLvl", val=0)
-    run = element(p, "r")
-    style = element(run, "rPr")
-    if bold:
-        element(style, "b")
-    element(style, "sz", val=size)
-    element(run, "t").text = re.sub(r"[\x00-\x08\x0b-\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", "", value)
+    runs = [(value, bold)] if isinstance(value, str) else value
+    for text, emphasis in runs:
+        run = element(p, "r")
+        style = element(run, "rPr")
+        if emphasis:
+            element(style, "b")
+        element(style, "sz", val=size)
+        node = element(run, "t")
+        node.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
+        node.text = re.sub(r"[\x00-\x08\x0b-\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", "", text)
 
 
-def write_docx(path, rows, books=()):
+def write_docx(path, index):
     document = ET.Element(f"{{{W}}}document")
     body = element(document, "body")
     paragraph(body, "Index", 34, True)
     paragraph(body, "References use book number (page). PDF marks a physical page.", 18)
-    for number, alias in books:
+    paragraph(body, "Bold pages are preferred starting points.", 18)
+    for number, alias in index.books:
         paragraph(body, f"{number} — {alias}", 18)
     current = None
-    for letter, term, references in rows:
+    for letter, term, references in index.rows():
         if letter != current:
-            paragraph(body, letter, 28, True, True)
+            if current is not None:
+                # Word merges adjacent tables unless a paragraph separates them.
+                paragraph(body, "", size=2)
             current = letter
             table = element(body, "tbl")
             properties = element(table, "tblPr")
@@ -195,6 +267,11 @@ def write_docx(path, rows, books=()):
             grid = element(table, "tblGrid")
             for width in (5750, 3850):
                 element(grid, "gridCol", w=width)
+            header = element(table, "tr")
+            element(element(header, "trPr"), "tblHeader")
+            cell = element(header, "tc")
+            element(element(cell, "tcPr"), "gridSpan", val=2)
+            paragraph(cell, letter, 28, bold=True, keep_next=True)
         row = element(table, "tr")
         element(element(row, "trPr"), "cantSplit")
         for text, width in ((term, 5750), (references, 3850)):

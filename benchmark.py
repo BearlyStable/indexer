@@ -59,6 +59,9 @@ def generate(output):
                                       dict(startpage=4, style="D")])
             document.save(output / f"{alias}.pdf")
     (output / "lookup-targets.json").write_text(json.dumps(targets, indent=2), encoding="utf-8")
+    cues = [dict(query=target["term"], split=target["split"], kind=target["kind"],
+                 pages=[dict(volume=target["volume"], physical_page=target["page"])]) for target in targets]
+    (output / "lookup-cues.json").write_text(json.dumps(cues, indent=2), encoding="utf-8")
 
 
 def score(targets_path, index_path):

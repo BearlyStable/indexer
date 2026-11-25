@@ -1,51 +1,58 @@
-# Exam indexer roadmap
+﻿# Exam indexer roadmap
 
-An exam lookup succeeds when a clue you can recall leads quickly to a source page that answers the question. The index needs exact identifiers, alternative wording, and evidence from figures as well as prose. The project ships synthetic examples and accepts private material as local input.
+## Product goal
 
-## Current release slice
+Help a reader turn a clue they remember during an open-book exam into the book and page that answers the question. The index should surface definitions, comparisons, defaults, exceptions, identifiers, and information found in tables or screenshots. It should leave out licensing marks, running headers, generic fragments, and incidental references that make the answer harder to find.
 
-| Workstream | Delivered | Verification |
+The exam deliverable is an A4 printed index. Searchable HTML is outside the exam requirements. The saved pdf2index output is the comparison baseline because it was used successfully in an exam. The user recalls a printed length of roughly 160 A4 pages. Track page count against that reference without treating it as a cap. Representative paper lookup success, lookup time, and cleanup effort determine whether a change is an improvement.
+
+## What the reader takes into the exam
+
+The reader prints `index.docx` on A4, looks up a remembered clue alphabetically, identifies the physical book from the key, and turns to a page that answers the question. Under each heading, citations always follow book number and then physical page order. One or more bold page labels can mark the strongest evidence without moving a citation. The current rule gives manual pins precedence, then emphasizes the highest-scoring pages when scores differ. Equally scored, unpinned pages use regular type.
+
+The saved index is still the exam baseline. In the practice audit it covered cited pages on eight more of the 13 mapped misses than the focused export did. The first product decision is whether the missing headings or missing pages can be recovered at an acceptable cost in paper lookup time. A target citation count per heading would be premature.
+
+| ID | Requirement | How we will check it |
 | --- | --- | --- |
-| PDF and OCR | Native geometry, optional full scan and image-region OCR, confidence, retry, and source-aware deduplication | Recover mixed, scanned, and rotated fixtures. Preserve source hashes and native results when OCR fails. |
-| Retrieval | Exact identifiers and wordbooks, structural evidence, page keywords, and ranking across methods | Exercise exact punctuation, ambiguous numbers, alternate clues, and results with distractor pages. |
-| Study output | Searchable offline HTML with full-page search, ranked print layout, evidence links, JSON, CSV, and text | Check searching and printing in Edge. Check that private source text renders as text. |
-| Independent QA | Reproduce builds and challenge retrieval and output claims | Distinguish fixture recovery from useful rank, printed output from browser view, and physical fragments from actual viewer landing. |
+| R1 | A reader can find the topic using the term, acronym, alternate wording, or identifier they are likely to remember. | Use independently written practice cues. Report misses by cue type and distinguish missing text, missing headings, and bad ranking. |
+| R2 | References lead to substantive explanations, definitions, comparisons, or distinct worked examples. Keep citations in book and page order and mark preferred pages in bold. | Label acceptable pages independently. Score coverage under the attempted heading, its first three printed citations, and the pages tried using bold cues. Check ties across books and manual pins. |
+| R3 | The A4 print index is quick to scan. Book numbers have a key, alphabetical headings are easy to find, and repeated printed labels fall back to unambiguous locators. | Print a representative sample. Time lookups with paper and source books. Record wrong-page visits, page count, and any layout issues. |
+| R4 | A reader can navigate each cited locator in the physical edition they will carry. | Verify the key, front matter, workbooks, and numbering resets against paper copies. For every sampled `PDF n` fallback, demonstrate a usable paper mapping or record a locator failure and supply a verified correction before printing. |
+| R5 | Useful terms in screenshots, scans, diagrams, and tables can enter the index. Questionable OCR is visible for review. | Label visual cues separately and verify extracted text, punctuation, and locator accuracy against the source. |
+| R6 | Recognized watermarks, licensing text, repeating headers, and low-value entries stay out of the exam index. Repeated substantive evidence can still qualify. | Check representative pages for known noise. Have a reader classify a sample of printed headings and citations, then report junk rate and cleanup time. |
+| R7 | Manual aliases, exclusions, preferred pages, and label corrections survive rebuilds and stale edits are reported. | Make representative edits, rebuild after a source change, and verify that remaining edits and references still resolve correctly. |
+| R8 | A Windows user can build, inspect, and print an index locally. Build results distinguish skipped inputs, failures, and partial output. | Start in a fresh environment, build representative PDFs, and check diagnostic output. Confirm sources remain byte-for-byte unchanged. |
+| R9 | A separate command reference is available when requested. The current scope is supported local shell inspection commands with source links. | Verify provenance and argument accuracy on native and OCR fixtures. Evaluate wrapped lines and table layouts as separate coverage gaps. |
 
-## Next milestones
+## Delivery order and exit checks
 
-1. **Measure exam lookup quality.** Build a local set of roughly 40–60 paraphrased cues from multiple books and practice sessions. Write each cue before showing the answer. Label one or more acceptable physical pages, or mark the cue as having no direct source. Hold out a book or layout. Track top-one and top-three success, median lookup time, and false matches by cue type. Compare native, hybrid OCR, and the existing index on the same set. Keep the notes and labels outside the shared package.
-2. **Recover harder visual evidence.** Add table header and cell associations, multi-line identifiers, low-confidence review crops, and rotated or low-resolution screenshot fixtures. Compare targeted and full-page OCR on recovery, runtime, and peak memory. Treat missing visual text and a misread digit as different failures. Require every accepted locator to land on the intended physical PDF page in the target viewer.
-3. **Add durable review.** Store aliases, exclusions, pinned pages, and printed-label corrections as editable overrides. Route ambiguous clues, questionable OCR, and concepts without direct sources into a review queue. Resolve edits against fingerprints and evidence IDs, flag stale references, and retain an audit trail for manual changes.
-4. **Make warm builds incremental.** Cache page extraction and OCR locally by fingerprint and settings. Version the ranking rules and keep manual edits outside the cache. Resume interrupted work, allow cache deletion, and publish a complete export set together. Measure warm rebuilds after editing one volume and after changing only a wordbook.
-5. **Evaluate optional semantic ranking.** Use failed paraphrase lookups to decide whether a local reranker is worth testing. Give it snippets with evidence IDs and a bounded rubric. Keep locators derived from stored evidence, validate responses, and preserve CPU fallback. Enable it only if a held-out benchmark shows meaningful improvement in retrieval or cleanup time.
-6. **Package for Windows.** Review dependency and model licenses, test a fresh install from a local wheelhouse, document Tesseract language setup, and verify offline execution and packaging hygiene. Add portable diagnostics for PDF viewers and record supported backend versions.
-
-The first quality gate is 90% top-three on a representative held-out set, with results reported separately for exact identifiers, scenario cues, comparisons, and visual lookups. The synthetic regression set is useful for detecting extraction breakage. The representative benchmark must also test distractors, search time, and print size.
-
-## Match the pdf2index study workflow
-
-Use the saved pdf2index export as the reference for a dense alphabetical index. Compare it with the current focused print output and a broad profile on the same editions, volume order, and independently labeled cues. Record top-one and top-three recall, median manual lookup time, and printed page count for each output.
-
-The first extraction experiment is optional offline KeyBERT-style page-level keyword generation using the upstream embedding model. Measure it alongside the deterministic methods before choosing which signals to include in a broad print profile. Evaluate acronym expansion, title phrases, and page-level keyword coverage separately. Measure whether the correct page enters the shortlist before comparing CPU, local model, and OpenRouter reranking.
-
-## Implementation and pilot status
-
-| Milestone | Available in the CLI | Still to verify or improve |
+| Order | Work | Evidence needed to move on |
 | --- | --- | --- |
-| Lookup evaluation | `evaluate`, `lookup`, and `import-legacy` compare labeled physical-page hits, record automatic latency, and accept separate human timings. | Blinded human timings and a wider held-out set with image clues. |
-| Visual evidence | Bounded multi-line identifiers, geometry-ordered Event ID table rows, low-resolution OCR regression, and fingerprint-checked evidence crops. | Multi-column tables outside the Event ID format, varied screenshots, and actual page-fragment landing in the target desktop PDF viewer. |
-| Editorial review | TOML aliases, exclusions, pins, label corrections, and stale-edit and uncertain-evidence exports. | A visual editor and a cross-edition migration workflow. |
-| Incremental builds | Per-page SQLite commits, extraction invalidation, explicit cache clearing, and atomic export bundles. | Larger-collection stress testing and sharing a cache across concurrent processes. |
-| Semantic experiment | Lexical retrieval, managed offline Ollama, opt-in OpenRouter, validated response IDs, CPU fallback, and paired CPU/model evaluation. | Live model quality, latency, and license review before choosing a model. |
-| Windows packaging | Wheelhouse installation, PDF association diagnostics, and clean-venv synthetic verification. | Distribution license and an independently tested release on another Windows machine. |
+| 1. Establish the paper baseline | Recheck the 14 marked misses in the physical editions. Record the clue, the heading a reader would try, every verified answer page, and a short reason the page answers it. Record unresolved citations and genuinely unsourced questions separately. Include some successful legacy lookups to catch regressions. | A private development set with verified answers and a timed sample using the saved index. Freeze the editions, book key, A4 print settings, and a lookup time limit for both indexes. |
+| 2. Recover missing answers | Trace each verified miss from the paper heading back to the evidence. For absent text, inspect extraction, OCR or table layout. If text is present, inspect candidate generation and print filtering. For an unfamiliar heading, try a second alphabetical entry or a “see” reference. For a buried answer, check emphasis and editorial pins. | Rebuild a synthetic regression for each distinct cause. An expected page must appear under the attempted heading in the Word export. A reader must be able to follow any cross-reference on paper. |
+| 3. Prepare a printable edition | Correct ambiguous labels, check repeated and low-confidence entries, and remove sampled junk. Test corrections after a rebuild. Print representative dense and sparse sections at actual A4 size. | Legible book key, bold labels and row breaks. Verify all sampled locators in the paper books. Count printed A4 pages at the same settings and record editing minutes, sampled headings and citations rejected. |
+| 4. Decide exam readiness | Run the paper trial below with independently written held-out cues. Compare the focused print edition with the saved legacy edition on the same source books. | Publish a local scorecard with the agreed lookup-time and cleanup limits, misses, and a decision about which edition to carry. If a gate fails, fix the identified cause on development cases and reserve fresh cues for the next decision. |
 
-The private pilot contains 42 cues, with 33 mapped citations and 15 cited held-out cues. It uses existing citation notes and includes no human timings. Legacy, native, and hybrid retrieved 3/15, 5/15, and 5/15 in exact mode. Lexical mode retrieved 10/15 for each, with top-one results of 8/15 legacy and 6/15 for both native and hybrid. The legacy importer omits references outside the mapped books and other unresolved locators. The pilot covered text-oriented cues, so the equal native and hybrid scores do not measure their relative performance on visual lookups.
+### Paper trial and decision
 
-| Build mode | Wall time | Sampled process-tree peak |
-| --- | ---: | ---: |
-| Synthetic native | 0.63 s | 53.9 MiB |
-| Synthetic hybrid OCR | 5.67 s | 115.2 MiB |
-| Synthetic full-page OCR | 13.66 s | 133.0 MiB |
-| Synthetic hybrid warm | 0.53 s | 52.9 MiB |
+- Prepare roughly 40–60 independent cues across books. Include acronyms, paraphrases, exact identifiers, defaults and exceptions, table and screenshot clues, plus some questions with no direct source. Declare development and held-out sets before tuning. Verify acceptable physical pages without consulting either index. Keep private notes, evidence, and timings outside the shared project.
+- For a repeatable diagnostic, supply the heading a reader would try before seeing either index. `--ranking print` checks that heading, its visible citation order, the first acceptable position, and bold pages. Inspect missing headings separately from headings with missing or buried pages. Exact, lexical and full-text scores describe digital preparation.
+- For the exam decision, start the timer with the cue and stop when the reader identifies the answering passage in the physical book. Record the attempted heading, pages visited, timeouts, wrong turns, and whether bold helped. Counterbalance which index is used first across cues or readers to reduce recall effects. Measure success within the time limit and within three **actual page visits**, then median time for successful lookups with the timeout count alongside it. Report native, visual and no-source cases separately.
+- The provisional target is an acceptable answer within three visits on **90% of source-backed held-out cues**, with every sampled locator verified on paper. Compare success, time and cleanup with the saved index. Agree the time and effort limits from the baseline before opening the held-out results. Record print length alongside the remembered 160-page edition. Changing the number of citations or adopting a broader print profile requires measured gains on the paper task.
 
-These are single local runs on 24 synthetic pages. On the 775-page private collection, hybrid OCR took about 482 seconds cold and 6.2 seconds warm, reusing all 775 pages. The held-out pilot is below the quality gate. Use the remaining misses to choose the next retrieval changes and expand the visual cue set before drawing conclusions about exam readiness.
+### Work after the paper trial
+
+Keep the Windows CPU and local OCR build usable throughout. Explore broader keywords or a model only for a diagnosed coverage or emphasis problem. Offline search, evidence crops and review tools can support preparation. The separate command index has its own accuracy checks. Resolve distribution licensing before a public release.
+
+## Current evidence
+
+| Check | Result and limitation |
+| --- | --- |
+| Synthetic recovery | The full OCR index found 68/68 targets. Checking the focused printed headings initially found only 28/68. Preserving layout evidence during merging and retaining explicitly labeled codes brought the print result to 68/68, including all 28 image-only targets. These exact-heading fixtures serve as regressions. |
+| Early private lookup pilot | The saved index, native build, and hybrid build each returned an acceptable page in the top three for 10 of 15 held-out lexical cues. The largely text-based cues came from existing citation notes. Human lookup time and broad visual coverage remain unmeasured. |
+| Focused print build | One native run over eight PDFs produced 1,599 headings with zero recognized license-marker phrases in the print text. A human review of other low-value headings and missing material remains open. |
+| Practice-notes comparison | Of 163 practice questions, 110 had mapped citations. Among the 14 marked misses, 13 had citations. For those 13, some matching heading reached a cited page in 13 cases for pdf2index and five for the focused print index. A lexical simulation reached a cited page in the first three references in five and one cases respectively. The cited pages came from course-index notes, so treat these results as a diagnostic. |
+| A4 layout and navigation | Desktop Word rendered the 68-heading synthetic index on four A4 pages. The letter heading repeated on a continuation page, and a separate two-book example showed tied strongest pages in bold. Tests check physical page numbers and link fragments. Timed navigation in the actual paper books remains open. |
+| Local build performance | On a 775-page private collection, a recorded hybrid build took about 482 seconds cold and 6 seconds warm. On 24 synthetic pages, measured runs were about 0.6 seconds native, 5.7 seconds hybrid, and 13.7 seconds full-page OCR. These are single-machine observations. |
+
+The CLI already has text, Word, HTML, CSV, and JSON exports, OCR, a page cache, durable TOML overrides, an optional command index, and comparison and evaluation commands. See the [README](README.md) for use and setup.

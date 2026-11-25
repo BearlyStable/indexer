@@ -1,6 +1,6 @@
 ﻿# Book Indexer
 
-Build a searchable study index and a printable Word index from one or more PDFs. Look up a term, identifier, or short clue and open the source page. The quick build uses selectable text and adds OCR for scans and images when local Tesseract is available.
+Build an A4 subject index for finding answers in your paper books during an open-book exam. The quick build uses selectable text and adds OCR for scans and images when local Tesseract is available. It produces an editable Word index and a searchable copy for preparation. The [roadmap](ROADMAP.md) gives the acceptance criteria for paper lookup.
 
 ## Get started on Windows
 
@@ -11,8 +11,8 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install .
 $indexer = ".\.venv\Scripts\book-index.exe"
 & $indexer doctor
-& $indexer "C:\path\to\books" --open
-& $indexer ask "your topic or clue"
+& $indexer "C:\path\to\books"
+Invoke-Item ".\index-output\index.docx"
 ```
 
 If you installed into an activated environment, you can use `book-index` directly. On macOS and Linux, create the environment with `python3 -m venv .venv` and activate it with `. .venv/bin/activate`.
@@ -33,7 +33,11 @@ The default output is `index-output` in the current directory. Set `--output-dir
 
 Use the key at the start of the print index to match numbers to books. A reference such as `2(42, 43)` uses printed page labels. `2(PDF 45)` identifies physical page 45, counting the first PDF page as page 1. The print export uses physical pages when a label is missing, uncertain, or repeated in the volume. Test a browser link with a known physical page in your PDF viewer before relying on navigation.
 
-Use `--broad` to widen the print index or `--reference-index "prior-index.docx"` to focus on headings from an existing two-column Word index or pdf2index text file. References are derived from the current PDFs. Use a [review TOML file](sample.review.toml) with `--review` to preserve aliases, exclusions, pins, and label corrections across builds. The `crop` command can render the source region for an evidence ID.
+References always follow book number and then physical page order. In Word, **bold page labels** mark the pinned pages for a heading. When there are no pins and scores differ, all pages tied for the highest evidence score are bold. Plain text preserves the same sequence. Before printing for an exam, check any `PDF` locators against the paper edition and supply verified label corrections where needed.
+
+The default focused print index retains definitions, explanations, exact identifiers, and useful labels. When a term has a definition, comparison, or documented default, the print index omits weaker keyword and token references for that term. The searchable index retains the broader evidence. Recognized license stamps and repeated layout noise are filtered before indexing.
+
+Use `--reference-index "prior-index.docx"` to guide weaker heading choices with an existing two-column Word index or pdf2index text file. New terms with strong evidence can still appear. References come from the current PDFs. Use a [review TOML file](sample.review.toml) with `--review` to preserve aliases, exclusions, pins, and label corrections across builds. The `crop` command can render the source region for an evidence ID.
 
 ## Build a separate command index
 
@@ -47,6 +51,29 @@ The extractor recognizes single-line local inspection commands such as `ls -la`,
 
 ## Compare with pdf2index
 
+### Try the pdf2index-style print profile
+
+Install the optional semantic dependencies from this checkout, then request the profile explicitly.
+
+```powershell
+python -m pip install ".[semantic]"
+book-index "C:\path\to\books" --print-profile pdf2index --output-dir "C:\path\to\study-broad"
+```
+
+This profile adds local KeyBERT single-word and two-word subjects using the same default embedding model as pdf2index. It also adds both orders of acronym expansions and includes broader coverage in Word and text. Book Indexer keeps OCR, layout-based headings, and exact physical-page links. For broader print output using only built-in methods, use `--print-profile broad` or `--broad`.
+
+The first model load can download weights from Hugging Face. The default model is public. If your setup needs authenticated Hugging Face access, enter your token in PowerShell before the first run:
+
+```powershell
+$env:HF_TOKEN = [System.Net.NetworkCredential]::new(
+    "", (Read-Host "Hugging Face token" -AsSecureString)
+).Password
+```
+
+After setup, set `HF_HUB_OFFLINE=1` in your environment to use the cached model offline, or use `--pdf2index-model "C:\path\to\local-model"`. Hugging Face supplies the model weights, and inference runs locally on CPU. `OPENROUTER_API_KEY` is for the separate hosted lookup feature.
+
+### Compare saved outputs
+
 Use an existing pdf2index text export from the same PDF editions and order used to produce it. The comparison can run against a completed Book Indexer build.
 
 ```powershell
@@ -58,7 +85,13 @@ For the published [pdf2index 0.1.0](https://pypi.org/project/pdf2index/), locato
 
 Read `exam-report.txt` for the counts and `exam-report.json` for structured results. The report compares legacy headings with current print headings, and compares distinct heading plus physical-page pairs against the full current index. Unresolved legacy locators count toward heading overlap when their headings can be read, but are excluded from citation overlap.
 
-To measure lookup quality, add `--exam-cues "path/to/cues.json"`. Use [sample.lookups.json](sample.lookups.json) as the format. Write cues independently of the generated headings and record all acceptable physical pages. Include paraphrases, image clues, and queries without a source. The report scores both indexes in exact and lexical modes and includes a Book Indexer full-text result. Heading overlap measures similarity between exports. The labeled lookups measure whether a reader would reach the right source.
+Add `--exam-cues "path/to/cues.json"` to compare the first three **printed** citations under a chosen heading in both exports. Each cue records a query and its acceptable physical pages. An optional `heading` gives the alphabetical entry the reader would try for a paraphrase. It defaults to the query and matches ignoring case and repeated whitespace. Choose it before inspecting either index. The report records missing headings, the first acceptable position, and which bold pages lead to an answer. Unresolved legacy citations consume their printed positions. The report also scores digital search in exact, lexical and full-text modes. See [sample.lookups.json](sample.lookups.json).
+
+To check the printed index on its own, run the following command. Older Book Indexer exports need a rebuild to record their print order. Time actual lookups with the paper index and books to measure exam speed.
+
+```powershell
+book-index evaluate sample.lookups.json index-output/index.json --ranking print
+```
 
 You can also pass `--exam-cues` and `--legacy-index` during a build. With a single folder and an exam cue file, quick mode automatically checks that folder for `index.txt`. Set a separate output directory to preserve the legacy input.
 
@@ -93,6 +126,7 @@ python -m unittest discover -s tests -v
 python benchmark.py benchmark-data
 book-index benchmark-data --output-dir index-output/synthetic
 python benchmark.py benchmark-data --score index-output/synthetic/index.csv --require all
+book-index evaluate benchmark-data/lookup-cues.json index-output/synthetic/index.json --ranking print
 book-index ask "Field marker 41" --index index-output/synthetic/index.json
 ```
 

@@ -23,18 +23,19 @@ from .candidates import METHODS, Wordbooks
 from .cache import ExtractionCache, extraction_key
 from .cleaning import CLEANING_VERSION, clean_for_index
 from .command_index import command_rows
-from .evaluate import evaluate, key, legacy_references, lookup_rows, page_key
+from .evaluate import evaluate, evaluate_index, key, legacy_references, lookup_rows, page_key, read_targets
 from .html_export import locator, write_html
 from .native import extract, indexable_pages, line_evidence, merge_occurrences, occurrences
 from .ocr import OCRSettings, available_languages, find_tesseract
-from .print_index import book_numbers, entries, reference_terms, write_docx, write_text
+from .print_index import book_numbers, build_print_index, reference_terms, write_docx, write_text
 from .review import Review
 from .rerank import LocalReranker, OpenRouterReranker
+from .semantic import DEFAULT_MODEL, PageKeywords
 
 
 FIELDS = ("term", "volume", "physical_page", "embedded_label", "printed_label", "label_status",
           "page_uri", "document_sha256", "evidence_id", "bbox", "evidence", "source", "role", "score", "methods",
-          "ocr_confidence", "needs_review", "pinned")
+          "ocr_confidence", "needs_review", "pinned", "roles")
 
 
 def inputs(patterns, manifest, report):
@@ -121,7 +122,8 @@ def atomic_write(path, writer, encoding="utf-8"):
             temporary.unlink(missing_ok=True)
 
 
-def export(output, rows, report, methods, search_pages, ocr, audit, broad, preferred, commands=None):
+def export(output, rows, report, methods, search_pages, ocr, audit, broad, preferred, commands=None,
+           *, semantic_model=None):
     def csv_output(stream):
         writer = csv.DictWriter(stream, FIELDS)
         writer.writeheader()
@@ -135,10 +137,7 @@ def export(output, rows, report, methods, search_pages, ocr, audit, broad, prefe
         writer.writerows(dict(row, command=row["term"]) for row in commands)
 
     output.mkdir(parents=True, exist_ok=True)
-    printable = list(entries(rows, report, broad, preferred))
-    numbers = book_numbers(report)
-    books = sorted((numbers[Path(item["input"]).as_uri()], item["volume"])
-                   for item in report if "pages" in item)
+    printable = build_print_index(rows, report, broad, preferred)
     ocr_settings = (dict(language=ocr.language, dpi=ocr.dpi, retry_dpi=ocr.retry_dpi,
                          timeout=ocr.timeout, mode="full-page" if ocr.full_page else "hybrid")
                     if ocr else None)
@@ -146,12 +145,13 @@ def export(output, rows, report, methods, search_pages, ocr, audit, broad, prefe
     with TemporaryDirectory(dir=output) as temporary:
         staging = Path(temporary)
         atomic_write(staging / "index.csv", csv_output, "utf-8-sig")
-        atomic_write(staging / "index.txt", lambda stream: write_text(stream, printable, books))
-        write_docx(staging / "index.docx", printable, books)
+        atomic_write(staging / "index.txt", lambda stream: write_text(stream, printable))
+        write_docx(staging / "index.docx", printable)
         atomic_write(staging / "index.html",
                      lambda stream: write_html(stream, rows, search_pages, command_link=commands is not None))
         atomic_write(staging / "index.json", lambda stream: json.dump(
-            {"references": rows, "pages": search_pages}, stream, ensure_ascii=False))
+            {"references": rows, "pages": search_pages, "print_headings": printable.page_map()},
+            stream, ensure_ascii=False))
         atomic_write(staging / "review.json", lambda stream: json.dump(
             {**audit, "uncertain_references": queue}, stream, ensure_ascii=False, indent=2))
         files = ("index.csv", "index.txt", "index.docx", "index.html", "index.json", "review.json")
@@ -164,9 +164,11 @@ def export(output, rows, report, methods, search_pages, ocr, audit, broad, prefe
             with (staging / name).open("rb") as stream:
                 digests[name] = file_digest(stream, "sha256").hexdigest()
         atomic_write(staging / "build-report.json", lambda stream: json.dump(
-            {"inputs": report, "references": len(rows), "printed_entries": len(printable),
+            {"inputs": report, "references": len(rows), "printed_entries": len(printable.headings),
              "command_references": None if commands is None else len(commands),
-             "methods": sorted(methods), "ranking_version": 2, "ocr": ocr_settings,
+             "methods": sorted(methods | ({"keybert"} if semantic_model else set())),
+             "print_profile": "pdf2index" if semantic_model else "broad" if broad else "focused",
+             "semantic_model": semantic_model, "ranking_version": 2, "ocr": ocr_settings,
              "exports_sha256": digests}, stream, indent=2))
         published = (*files, "build-report.json")
         with ZipFile(staging / "index-bundle.zip", "w", compression=ZIP_DEFLATED) as bundle:
@@ -176,7 +178,7 @@ def export(output, rows, report, methods, search_pages, ocr, audit, broad, prefe
             (staging / name).replace(output / name)
 
 
-def build(args, methods, wordbooks, ocr, review, cache):
+def build(args, methods, wordbooks, ocr, review, cache, semantic=None):
     report, rows, passwords, search_pages, uncertain = [], [], [], [], []
     commands = [] if args.command_index else None
     settings = extraction_key(ocr) if cache else None
@@ -218,7 +220,7 @@ def build(args, methods, wordbooks, ocr, review, cache):
                     pages = extract(document, labels, ocr, load=load if settings else None,
                                     save=save if settings else None)
                     record["cache_hits"] = hits
-                    rows.extend(list(occurrences(path, alias, digest, pages, methods, wordbooks)))
+                    rows.extend(list(occurrences(path, alias, digest, pages, methods, wordbooks, semantic)))
                     if commands is not None:
                         for page in pages:
                             commands.extend(command_rows(path, alias, digest, page, page.lines))
@@ -253,7 +255,9 @@ def build(args, methods, wordbooks, ocr, review, cache):
     preferred = {term.casefold() for term in wordbooks.terms.values()} if args.reference_index else None
     if commands is not None:
         commands.sort(key=lambda row: (row["term"].casefold(), row["term"], row["volume"], row["physical_page"]))
-    export(args.output_dir, reviewed, report, methods, search_pages, ocr, audit, args.broad, preferred, commands)
+    semantic_model = (args.pdf2index_model or DEFAULT_MODEL) if semantic is not None else None
+    export(args.output_dir, reviewed, report, methods, search_pages, ocr, audit,
+           args.broad or semantic is not None, preferred, commands, semantic_model=semantic_model)
     if args.exam_cues:
         exam_report(args, report)
     for item in report:
@@ -401,79 +405,82 @@ def exam_report(args, report):
         (args.output_dir / name).resolve() for name in ("exam-report.txt", "exam-report.json")
     }:
         raise ValueError("Comparison inputs must differ from the comparison outputs")
-    with TemporaryDirectory() as temporary:
-        paths = [index]
-        unresolved = None
-        headings = None
-        citations = None
-        mappings = None
-        if legacy is not None:
-            indexed = [item for item in report if "pages" in item]
-            numbers = book_numbers(report)
-            mappings = args.volume or [
-                f'{numbers[Path(item["input"]).as_uri()]}={item["volume"]}' for item in indexed
-            ]
-            converted = legacy_references(legacy, args.output_dir / "build-report.json", mappings,
-                                          args.legacy_locators)
-            unresolved = converted["unresolved"]
-            old_terms = set(converted["headings"])
-            new_terms = {key(term) for term in reference_terms(args.output_dir / "index.txt")}
-            headings = {"both": len(old_terms & new_terms), "pdf2index_only": len(old_terms - new_terms),
-                        "book_indexer_only": len(new_terms - old_terms)}
-            current = json.loads(index.read_text(encoding="utf-8"))
-            old_pairs = {(key(row["term"]), page_key(row)) for row in converted["references"]}
-            new_pairs = {(key(row["term"]), page_key(row)) for row in current["references"]}
-            citations = {"both": len(old_pairs & new_pairs), "pdf2index_only": len(old_pairs - new_pairs),
-                         "book_indexer_only": len(new_pairs - old_pairs)}
-            path = Path(temporary) / "pdf2index.json"
-            atomic_write(path, lambda stream: json.dump(converted, stream))
-            paths.insert(0, path)
-        comparisons = []
-        if args.exam_cues:
-            for ranking in ("exact", "lexical"):
-                for result in evaluate(args.exam_cues, paths, ranking):
-                    result["index"] = "book-indexer" if result["index"] == str(index) else "pdf2index"
-                    comparisons.append(result)
-            full_text = evaluate(args.exam_cues, [index], "full-text")
-            full_text[0]["index"] = "book-indexer"
-            comparisons.extend(full_text)
-            with model_context(args) as reranker:
-                if reranker:
-                    comparison = evaluate(args.exam_cues, [index], "full-text", reranker)[0]
-                    comparison["index"] = "book-indexer"
-                    comparisons.append(comparison)
-        atomic_write(args.output_dir / "exam-report.json", lambda stream: json.dump(
-            {"legacy_locator_mode": args.legacy_locators if legacy else None,
-             "legacy_volumes": mappings, "legacy_unresolved": unresolved, "print_heading_overlap": headings,
-             "citation_overlap": citations, "comparisons": comparisons},
-            stream, ensure_ascii=False, indent=2))
+    current = json.loads(index.read_text(encoding="utf-8"))
+    sources = {}
+    result = dict(legacy_locator_mode=None, legacy_volumes=None, legacy_unresolved=None,
+                  print_heading_overlap=None, citation_overlap=None, comparisons=[])
+    if legacy is not None:
+        numbers = book_numbers(report)
+        mappings = args.volume or [
+            f'{numbers[Path(item["input"]).as_uri()]}={item["volume"]}' for item in report if "pages" in item
+        ]
+        converted = legacy_references(legacy, args.output_dir / "build-report.json", mappings, args.legacy_locators)
+        sources["pdf2index"] = converted
+        print_terms = current.get("print_headings")
+        if print_terms is None:
+            print_terms = reference_terms(args.output_dir / "index.txt")
+        result.update(legacy_locator_mode=args.legacy_locators, legacy_volumes=mappings,
+                      legacy_unresolved=converted["unresolved"], legacy_mapped=len(converted["references"]),
+                      print_heading_overlap=overlap(set(converted["headings"]), {key(term) for term in print_terms}),
+                      citation_overlap=overlap(citation_pairs(converted), citation_pairs(current)))
+    sources["book-indexer"] = current
+    if args.exam_cues:
+        targets = read_targets(args.exam_cues)
+        modes = ["exact", "lexical"]
+        if "print_headings" in current:
+            modes.insert(0, "print")
+        else:
+            result["print_evaluation_note"] = "Rebuild the current index to compare printed citation order."
+        comparisons = result["comparisons"]
+        for mode in modes:
+            comparisons.extend(evaluate_index(targets, name, data, mode) for name, data in sources.items())
+        comparisons.append(evaluate_index(targets, "book-indexer", current, "full-text"))
+        with model_context(args) as reranker:
+            if reranker:
+                comparisons.append(evaluate_index(targets, "book-indexer", current, "full-text", reranker))
 
-        def summary(stream):
-            stream.write("Exam lookup comparison\n")
-            if unresolved is not None:
-                stream.write(f"Legacy locator mode: {args.legacy_locators}\n")
-                stream.write(f"Mapped legacy references: {len(converted['references'])}\n")
-                stream.write(f"Unresolved legacy references: {unresolved}\n")
-                stream.write(f"Print headings: {headings['both']} shared, {headings['pdf2index_only']} legacy only, "
-                             f"{headings['book_indexer_only']} book-indexer only\n")
-                stream.write(f"Heading and physical-page pairs: {citations['both']} shared, "
-                             f"{citations['pdf2index_only']} legacy only, "
-                             f"{citations['book_indexer_only']} book-indexer only\n")
-            for item in comparisons:
-                rankings = item["summary"]
-                model = f' + {item["model"]}' if item["model"] else ""
-                stream.write(f'\n{item["index"]} / {item["ranking"]}{model}\n')
-                if item["model_failure"]:
-                    stream.write(item["model_failure"] + "\n")
-                for split in sorted({group["split"] for group in rankings}):
-                    groups = [group for group in rankings if group["split"] == split]
-                    scored = sum(group["scored"] for group in groups)
-                    one = sum(group["top_one"] for group in groups)
-                    three = sum(group["top_three"] for group in groups)
-                    stream.write(f"  {split}: top one {one}/{scored}, top three {three}/{scored}\n")
+    atomic_write(args.output_dir / "exam-report.json",
+                 lambda stream: json.dump(result, stream, ensure_ascii=False, indent=2))
+    summary = args.output_dir / "exam-report.txt"
+    atomic_write(summary, lambda stream: write_exam_summary(stream, result))
+    print(f"Exam comparison: {summary.resolve()}")
 
-        atomic_write(args.output_dir / "exam-report.txt", summary)
-        print(f"Exam comparison: {(args.output_dir / 'exam-report.txt').resolve()}")
+
+def citation_pairs(data):
+    return {(key(row["term"]), page_key(row)) for row in data["references"]}
+
+
+def overlap(legacy, current):
+    return dict(both=len(legacy & current), pdf2index_only=len(legacy - current),
+                book_indexer_only=len(current - legacy))
+
+
+def write_exam_summary(stream, report):
+    stream.write("Exam lookup comparison\n")
+    if report["legacy_locator_mode"]:
+        stream.write(f"Legacy locator mode: {report['legacy_locator_mode']}\n")
+        stream.write(f"Mapped legacy references: {report['legacy_mapped']}\n")
+        stream.write(f"Unresolved legacy references: {report['legacy_unresolved']}\n")
+        fields = (("Print headings", "print_heading_overlap"),
+                  ("Full index heading and physical-page pairs", "citation_overlap"))
+        for label, field in fields:
+            counts = report[field]
+            stream.write(f"{label}: {counts['both']} shared, {counts['pdf2index_only']} legacy only, "
+                         f"{counts['book_indexer_only']} book-indexer only\n")
+    if note := report.get("print_evaluation_note"):
+        stream.write(note + "\n")
+    for item in report["comparisons"]:
+        rankings = item["summary"]
+        model = f' + {item["model"]}' if item["model"] else ""
+        stream.write(f'\n{item["index"]} / {item["ranking"]}{model}\n')
+        if item["model_failure"]:
+            stream.write(item["model_failure"] + "\n")
+        for split in sorted({group["split"] for group in rankings}):
+            groups = [group for group in rankings if group["split"] == split]
+            scored = sum(group["scored"] for group in groups)
+            one = sum(group["top_one"] for group in groups)
+            three = sum(group["top_three"] for group in groups)
+            stream.write(f"  {split}: top one {one}/{scored}, top three {three}/{scored}\n")
 
 
 def add_legacy_mapping_options(parser):
@@ -512,6 +519,9 @@ def main(argv=None):
                               help="use headings from an existing Word or pdf2index text index")
     indexing.add_argument("--review", type=Path, help="TOML editorial overrides")
     indexing.add_argument("--broad", action="store_true", help="include lower-signal entries in text and Word")
+    indexing.add_argument("--print-profile", choices=("focused", "broad", "pdf2index"), default="focused",
+                          help="choose a compact index, broad coverage, or broad coverage with local KeyBERT")
+    indexing.add_argument("--pdf2index-model", help="Hugging Face model ID or local model directory for the pdf2index profile")
     extraction = build_parser.add_argument_group("Extraction and OCR")
     extraction.add_argument("--no-clean", action="store_true", help="skip in-memory overlay cleaning")
     caching = extraction.add_mutually_exclusive_group()
@@ -544,7 +554,8 @@ def main(argv=None):
     evaluate_parser.add_argument("targets", type=Path)
     evaluate_parser.add_argument("indices", nargs="+", type=Path)
     evaluate_parser.add_argument("--output", type=Path)
-    evaluate_parser.add_argument("--ranking", choices=("exact", "lexical", "full-text"), default="exact")
+    evaluate_parser.add_argument("--ranking", choices=("exact", "lexical", "full-text", "print"), default="exact",
+                                 help="print checks the citations under the chosen heading in their paper order")
     add_model_options(evaluate_parser)
     evaluate_parser.add_argument("--compare-cpu", action="store_true", help="include the CPU-only lexical baseline")
     lookup_parser = commands.add_parser("lookup", help="return matching source references as JSON")
@@ -603,6 +614,8 @@ def main(argv=None):
         return 0
     if args.command == "evaluate":
         try:
+            if args.ranking == "print" and (args.ollama_model or args.openrouter_model):
+                raise ValueError("Print evaluation uses the citation order already on paper")
             if args.output and args.output.resolve() in {path.resolve() for path in (args.targets, *args.indices)}:
                 raise ValueError("Evaluation output must differ from all input files")
             with model_context(args) as reranker:
@@ -667,6 +680,9 @@ def main(argv=None):
         args.manifest = Path(args.pdf.pop())
     if bool(args.pdf) == bool(args.manifest):
         parser.error("Supply PDF paths/globs or --manifest")
+    if args.pdf2index_model and args.print_profile != "pdf2index":
+        parser.error("--pdf2index-model requires --print-profile pdf2index")
+    args.broad = args.broad or args.print_profile == "broad"
     if quick and not (args.cache or args.no_cache):
         args.cache = args.output_dir / "extraction.sqlite3"
     if quick and not args.exam_cues and os.environ.get("BOOK_INDEX_EXAM_CUES"):
@@ -701,6 +717,13 @@ def main(argv=None):
         ocr = configure_ocr(args)
     except (RuntimeError, ValueError) as error:
         parser.exit(2, f"Could not configure OCR: {error}\n")
+    semantic = None
+    if args.print_profile == "pdf2index":
+        try:
+            print("Loading the local KeyBERT model...", file=sys.stderr, flush=True)
+            semantic = PageKeywords(args.pdf2index_model or DEFAULT_MODEL)
+        except (OSError, RuntimeError, ValueError) as error:
+            parser.exit(2, f"Could not load the pdf2index model: {error}\n")
     try:
         if args.cache and args.cache.resolve() in output_paths:
             raise ValueError("Cache path must differ from the generated export files")
@@ -715,7 +738,7 @@ def main(argv=None):
         if quick:
             mode = f"OCR ({ocr.language}) plus selectable text" if ocr else "selectable text"
             print(f"Building study index using {mode}...", flush=True)
-        status = build(args, set(args.method or METHODS), wordbooks, ocr, review, cache)
+        status = build(args, set(args.method or METHODS), wordbooks, ocr, review, cache, semantic)
         if args.command_index:
             print(f"Command index: {(args.output_dir / 'command-index.html').resolve()}")
         if quick or args.open:

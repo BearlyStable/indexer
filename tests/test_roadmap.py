@@ -20,9 +20,69 @@ from book_indexer.ocr import Line
 from book_indexer.evaluate import evaluate, legacy_references, lookup_rows
 from book_indexer.print_index import reference_terms
 from book_indexer.rerank import LocalReranker, OpenRouterReranker
+from book_indexer.semantic import PageKeywords
 
 
 class RoadmapTests(unittest.TestCase):
+    def test_focused_index_keeps_new_definitions_and_discards_watermarks_and_passing_mentions(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "Guide.pdf"
+            vocabulary = root / "prior.txt"
+            vocabulary.write_text("Alpine snowpack: 1(8)\nLicensed For: Synthetic Reader: 1(9)\n", encoding="utf-8")
+            with pymupdf.open() as document:
+                for n in range(1, 6):
+                    page = document.new_page()
+                    page.insert_text((60, 150), "Event ID 4624")
+                    page.insert_text((60, 175), f"Licensed For: Synthetic Reader {n}")
+                    page.insert_text((60, 200), "Do not distribute.")
+                    page.insert_text((60, 225), ("Logon session means a record of sign-in activity." if n == 2
+                                                 else "See the logon session for another example."))
+                    page.insert_text((60, 250), "Cedar index denotes a catalog of forest plots." if n == 4
+                                     else f"Field notes for this location {n}")
+                    page.insert_text((270, 810), str(n))
+                document.save(source)
+            output = root / "out"
+            self.assertEqual(main(["build", str(source), "--reference-index", str(vocabulary),
+                                   "--output-dir", str(output)]), 0)
+            printed = (output / "index.txt").read_text(encoding="utf-8")
+            self.assertIn("Cedar index: 1(4)", printed)
+            self.assertIn("logon session: 1(2)", printed.casefold())
+            self.assertIn("Event ID 4624: 1(1, 2, 3, 4, 5)", printed)
+            for name in ("index.txt", "index.html", "index.json"):
+                contents = (output / name).read_text(encoding="utf-8")
+                self.assertNotIn("Synthetic Reader", contents)
+                self.assertNotIn("Do not distribute", contents)
+
+    def test_pdf2index_profile_adds_only_page_grounded_semantic_references(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "Guide.pdf"
+            with pymupdf.open() as document:
+                page = document.new_page()
+                page.insert_text((60, 150), "Measure alpine snowpack with SWE (snow water equivalent).")
+                page.insert_text((270, 810), "1")
+                document.save(source)
+            semantic = PageKeywords.__new__(PageKeywords)
+            semantic.model = MagicMock()
+            semantic.model.extract_keywords.side_effect = [[("snowpack", .8), ("invented", .7)],
+                                                           [("alpine snowpack", .9)]]
+            vectorizer = MagicMock()
+            vectorizer.build_analyzer.return_value.return_value = ["snowpack", "alpine snowpack"]
+            semantic.vectorizers = [(vectorizer, 15), (vectorizer, 5)]
+            output = root / "out"
+            with patch("book_indexer.cli.PageKeywords", return_value=semantic) as factory:
+                self.assertEqual(main(["build", str(source), "--method", "identifiers", "--print-profile",
+                                       "pdf2index", "--pdf2index-model", "local-fixture", "--output-dir", str(output)]), 0)
+            factory.assert_called_once_with("local-fixture")
+            rows = json.loads((output / "index.json").read_text(encoding="utf-8"))["references"]
+            self.assertEqual({row["term"] for row in rows},
+                             {"snowpack", "alpine snowpack", "SWE (snow water equivalent)", "snow water equivalent (SWE)"})
+            self.assertTrue(all(row["page_uri"] == f"{source.resolve().as_uri()}#page=1" for row in rows))
+            self.assertIn("alpine snowpack: 1(1)", (output / "index.txt").read_text(encoding="utf-8"))
+            report = json.loads((output / "build-report.json").read_text(encoding="utf-8"))
+            self.assertEqual((report["print_profile"], report["semantic_model"]), ("pdf2index", "local-fixture"))
+
     def test_command_index_reassembles_aligned_ocr_fragments_for_review(self):
         tool = Line("cat", (10, 100, 25, 110), 10, False, "ocr-page", 95)
         argument = Line("./notes.txt", (30, 101, 75, 111), 10, False, "ocr-page", 83)

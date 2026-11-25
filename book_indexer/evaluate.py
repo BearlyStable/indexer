@@ -1,6 +1,7 @@
 """Evaluate query-to-page retrieval on a local labeled lookup set."""
 
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from functools import lru_cache
 import json
 from math import log1p
@@ -45,17 +46,19 @@ def legacy_references(index_path, report_path, mappings, locator_mode="printed")
     references = []
     seen = set()
     unresolved = 0
-    headings = set()
+    print_headings = defaultdict(list)
     for line in index_path.read_text(encoding="utf-8-sig").splitlines():
         match = re.match(r"^(.+?):\s+(?=\d+\()", line)
         if not match:
             continue
         term = match[1]
-        headings.add(key(term))
+        printed = print_headings[key(term)]
         for volume, labels in re.findall(r"(\d+)\(([^)]+)\)", line[match.end():]):
             alias = aliases.get(int(volume))
             for label in map(str.strip, labels.split(",")):
                 physical = pages.get(alias, {}).get(label.casefold())
+                # Preserve printed positions even when a citation repeats or cannot be mapped.
+                printed.append(dict(volume=alias, physical_page=physical) if physical is not None else None)
                 if physical is None:
                     unresolved += 1
                     continue
@@ -64,7 +67,8 @@ def legacy_references(index_path, report_path, mappings, locator_mode="printed")
                     seen.add(identity)
                     references.append(dict(term=term, volume=alias, physical_page=physical,
                                            evidence="", score=0, source="legacy"))
-    return dict(references=references, unresolved=unresolved, headings=sorted(headings))
+    return dict(references=references, unresolved=unresolved, headings=sorted(print_headings),
+                print_headings=dict(print_headings))
 
 
 @lru_cache(maxsize=256)
@@ -187,52 +191,113 @@ class LexicalLookup:
         return list(dict.fromkeys([*exact, *ranked]))
 
 
-def evaluate(target_path, index_paths, ranking="exact", reranker=None):
-    targets = json.loads(target_path.read_text(encoding="utf-8-sig"))
-    if not isinstance(targets, list) or not targets:
+@dataclass
+class LookupTarget:
+    query: str
+    heading: str
+    pages: set[tuple[str, int]] | None
+    split: str
+    kind: str
+    seconds: float | None
+
+
+def read_targets(path):
+    records = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(records, list) or not records:
         raise ValueError("Expected a nonempty array of lookup targets")
-    reports = []
-    for index in index_paths:
-        data = json.loads(index.read_text(encoding="utf-8-sig"))
-        references = data["references"]
-        lexical = (LexicalLookup(references, data.get("pages", []) if ranking == "full-text" else ())
-                   if ranking in {"lexical", "full-text"} else None)
-        groups = defaultdict(list)
-        details = []
-        for target in targets:
-            query = target["query"].strip()
-            pages = target["pages"]
-            if not query or pages is not None and (not pages or any(
-                not isinstance(row["volume"], str) or type(row["physical_page"]) is not int
-                or row["physical_page"] < 1 for row in pages
-            )):
-                raise ValueError("Each target needs a query and either acceptable pages or null")
-            start = perf_counter()
-            if reranker:
-                results = [page_key(row) for row in lookup_rows(query, references, ranking, 3,
-                                                               lexical=lexical, reranker=reranker)]
-            else:
-                results = (lexical.search(query) if lexical else lookup(query, references))[:3]
-            elapsed = perf_counter() - start
-            expected = {page_key(row) for row in pages} if pages is not None else None
-            rank = next((position for position, page in enumerate(results, 1) if page in expected), None) if expected else None
-            group = target.get("split", "held-out"), target.get("kind", "unclassified")
-            details.append(dict(query=query, split=group[0], kind=group[1], rank=rank,
-                                no_direct_source=expected is None, pages=results, automatic_seconds=elapsed))
-            groups[group].append((rank, expected is None, target.get("seconds"),
-                                  len(results) if expected is None else sum(page not in expected for page in results),
-                                  elapsed))
-        summary = []
-        for (split, kind), results in sorted(groups.items()):
-            timings = [seconds for _, _, seconds, _, _ in results if seconds is not None]
-            summary.append(dict(split=split, kind=kind, scored=sum(not absent for _, absent, *_ in results),
-                                top_one=sum(rank == 1 for rank, *_ in results),
-                                top_three=sum(rank is not None for rank, *_ in results),
-                                no_direct_source=sum(absent for _, absent, *_ in results),
-                                other_result_pages=sum(other for *_, other, elapsed in results),
-                                median_automatic_seconds=median(elapsed for *_, elapsed in results),
-                                median_recorded_seconds=median(timings) if timings else None))
-        reports.append(dict(index=str(index), ranking=ranking, model=reranker.model if reranker else None,
-                            model_provider=reranker.provider if reranker else None,
-                            model_failure=reranker.failure if reranker else None, summary=summary, lookups=details))
-    return reports
+    targets = []
+    for record in records:
+        query = record["query"].strip()
+        heading = record.get("heading", query)
+        pages = record["pages"]
+        if not isinstance(heading, str) or not heading.strip():
+            raise ValueError("Expected a nonempty print heading")
+        if not query or pages is not None and (not pages or any(
+            not isinstance(row["volume"], str) or type(row["physical_page"]) is not int
+            or row["physical_page"] < 1 for row in pages
+        )):
+            raise ValueError("Each target needs a query and either acceptable pages or null")
+        expected = {page_key(row) for row in pages} if pages is not None else None
+        targets.append(LookupTarget(query, heading.strip(), expected, record.get("split", "held-out"),
+                                    record.get("kind", "unclassified"), record.get("seconds")))
+    return targets
+
+
+def summarize(lookups):
+    groups = defaultdict(list)
+    for row in lookups:
+        groups[row["split"], row["kind"]].append(row)
+    summary = []
+    for (split, kind), rows in sorted(groups.items()):
+        timings = [row["recorded_seconds"] for row in rows if row["recorded_seconds"] is not None]
+        absent = sum(row["no_direct_source"] for row in rows)
+        summary.append(dict(split=split, kind=kind, scored=len(rows) - absent,
+                            top_one=sum(row["rank"] == 1 for row in rows),
+                            top_three=sum(row["rank"] is not None for row in rows),
+                            no_direct_source=absent, other_result_pages=sum(row["other_result_pages"] for row in rows),
+                            median_automatic_seconds=median(row["automatic_seconds"] for row in rows),
+                            median_recorded_seconds=median(timings) if timings else None))
+    return summary
+
+
+def first_acceptable(pages, expected):
+    if expected:
+        return next((i for i, page in enumerate(pages, 1) if page in expected), None)
+    return None
+
+
+def print_lookup(target, headings):
+    heading = key(target.heading)
+    citations = headings.get(heading, ())
+    pages = [page_key(row) if row is not None else None for row in citations]
+    bold_pages = [page_key(row) for row in citations if row and row.get("bold")]
+    detail = dict(heading=target.heading, heading_found=heading in headings,
+                  first_acceptable_position=first_acceptable(pages, target.pages),
+                  bold_pages=bold_pages, first_acceptable_bold_position=first_acceptable(bold_pages, target.pages))
+    return pages[:3], detail
+
+
+def evaluate_index(targets, name, data, ranking, reranker=None):
+    references = data["references"]
+    lexical = None
+    printed = {}
+    if ranking == "print":
+        if reranker:
+            raise ValueError("Print evaluation uses the citation order already on paper")
+        if "print_headings" not in data:
+            raise ValueError(f"Rebuild or re-import {name} to score its printed citation order")
+        printed = {key(term): pages for term, pages in data["print_headings"].items()}
+    elif ranking in {"lexical", "full-text"}:
+        lexical = LexicalLookup(references, data.get("pages", []) if ranking == "full-text" else ())
+
+    details = []
+    for target in targets:
+        start = perf_counter()
+        detail = {}
+        if ranking == "print":
+            results, detail = print_lookup(target, printed)
+        elif reranker:
+            results = [page_key(row) for row in lookup_rows(target.query, references, ranking, 3,
+                                                           lexical=lexical, reranker=reranker)]
+        elif lexical:
+            results = lexical.search(target.query)
+        else:
+            results = lookup(target.query, references)
+        elapsed = perf_counter() - start
+        first_three = results[:3]
+        expected = target.pages or set()
+        detail.update(query=target.query, split=target.split, kind=target.kind,
+                      rank=first_acceptable(first_three, expected), pages=first_three,
+                      no_direct_source=target.pages is None, recorded_seconds=target.seconds,
+                      automatic_seconds=elapsed,
+                      other_result_pages=sum(page not in expected for page in first_three))
+        details.append(detail)
+    return dict(index=str(name), ranking=ranking, model=reranker.model if reranker else None,
+                model_provider=reranker.provider if reranker else None,
+                model_failure=reranker.failure if reranker else None, summary=summarize(details), lookups=details)
+
+
+def evaluate(target_path, index_paths, ranking="exact", reranker=None):
+    targets = read_targets(target_path)
+    return [evaluate_index(targets, path, json.loads(path.read_text(encoding="utf-8-sig")), ranking, reranker)
+            for path in index_paths]

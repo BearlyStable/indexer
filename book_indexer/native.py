@@ -1,16 +1,21 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 import hashlib
+from itertools import chain
 from pathlib import Path
 import re
 
 import pymupdf
 
-from .candidates import Candidate, page_candidates
+from .candidates import Candidate, identifiers, page_candidates, structure
 from .ocr import Line, OCRResult, extract_ocr
 
 LABEL = re.compile(r"(?:[0-9]{1,5}|(?i:(?=[ivxlcdm]+$)m{0,4}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})))\Z")
-WATERMARK = re.compile(r"\b(?:licensed\s+to|watermarked\s+for)\s*:", re.I)
+WATERMARK = re.compile(
+    r"\b(?:licensed\s+(?:to|for)|watermarked\s+for|registered\s+to)\s*:|"
+    r"^\s*(?:all rights reserved|for personal use only|do not distribute)(?:[.!]|$)",
+    re.I,
+)
 
 
 @dataclass
@@ -86,12 +91,22 @@ def indexable_pages(pages):
     })
     threshold = max(4, (len(pages) * 3 + 3) // 4)
     for page in pages:
-        yield page, [
-            line for line in page.lines
-            if not WATERMARK.search(line.text)
-            and not (line.edge and (line.text in page.folios or edges[noise_key(line)] >= 3))
-            and overlays[noise_key(line), round(line.box[0] / 8), round(line.box[1] / 8)] < threshold
-        ]
+        lines = []
+        for line in page.lines:
+            if WATERMARK.search(line.text) or (line.edge and line.text in page.folios):
+                continue
+            key = noise_key(line)
+            position = key, round(line.box[0] / 8), round(line.box[1] / 8)
+            repeated = (line.edge and edges[key] >= 3) or overlays[position] >= threshold
+            if not repeated or substantive_line(line):
+                lines.append(line)
+        yield page, lines
+
+
+def substantive_line(line):
+    return any(item.role != "technical artifact" for item in identifiers(line.text)) or any(
+        item.role in {"definition", "default", "comparison"} for item in structure(line.text, False)
+    )
 
 
 def candidates(lines, body_size, methods, wordbooks):
@@ -105,13 +120,16 @@ def candidates(lines, body_size, methods, wordbooks):
                 yield line, Candidate(line.text, "structure", role, 2)
 
 
-def occurrences(path: Path, alias, fingerprint, pages, methods, wordbooks):
+def occurrences(path: Path, alias, fingerprint, pages, methods, wordbooks, semantic=None):
     for page, lines in indexable_pages(pages):
         sizes = Counter()
         for line in [line for line in lines if line.source == "native"] or lines:
             sizes[round(line.size, 1)] += len(line.text)
         body_size = sizes.most_common(1)[0][0] if sizes else 0
-        for line, candidate in candidates(lines, body_size, methods, wordbooks):
+        page_candidates = candidates(lines, body_size, methods, wordbooks)
+        if semantic is not None:
+            page_candidates = chain(page_candidates, semantic(lines))
+        for line, candidate in page_candidates:
             term = candidate.term
             if "wordbooks" in methods and candidate.method != "identifiers":
                 term = wordbooks.canonical(term)
@@ -130,21 +148,32 @@ def line_evidence(path, alias, fingerprint, page, line):
                 source=line.source, ocr_confidence=line.confidence, needs_review=line.review)
 
 
+@dataclass
+class PageEvidence:
+    best_by_method: dict = field(default_factory=dict)
+    roles: set[str] = field(default_factory=set)
+
+    def add(self, row):
+        self.roles.add(row["role"])
+        method = row["method"]
+        previous = self.best_by_method.get(method)
+        if previous is None or evidence_rank(previous) < evidence_rank(row):
+            self.best_by_method[method] = row
+
+    def reference(self):
+        best = max(self.best_by_method.values(), key=evidence_rank)
+        row = {key: value for key, value in best.items() if key != "method"}
+        return dict(row, roles=";".join(sorted(self.roles)), methods=";".join(sorted(self.best_by_method)),
+                    score=best["score"] + min(2, len(self.best_by_method) - 1))
+
+
 def merge_occurrences(rows):
-    entries = defaultdict(lambda: defaultdict(dict))
+    entries = defaultdict(lambda: defaultdict(PageEvidence))
     for row in rows:
         key = " ".join(row["term"].casefold().split())
-        methods = entries[key][row["page_uri"]]
-        method = row["method"]
-        if method not in methods or evidence_rank(methods[method]) < evidence_rank(row):
-            methods[method] = row
+        entries[key][row["page_uri"]].add(row)
     for term in sorted(entries):
-        combined = []
-        for methods in entries[term].values():
-            best = max(methods.values(), key=evidence_rank)
-            row = {key: value for key, value in best.items() if key != "method"}
-            row.update(methods=";".join(sorted(methods)), score=best["score"] + min(2, len(methods) - 1))
-            combined.append(row)
+        combined = (page.reference() for page in entries[term].values())
         ranked = sorted(combined, key=lambda row: (not row.get("pinned", False), -row["score"]))
         heading = ranked[0]["term"]
         yield from (dict(row, term=heading) for row in ranked)

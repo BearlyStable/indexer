@@ -10,6 +10,9 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["PyMuPDF>=1.26,<3"]
 
+[project.optional-dependencies]
+semantic = ["keybert>=0.8,<1", "sentence-transformers>=3,<6"]
+
 [project.urls]
 Repository = "https://github.com/lazyfp/indexer"
 Issues = "https://github.com/lazyfp/indexer/issues"
