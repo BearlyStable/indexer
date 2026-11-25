@@ -258,7 +258,7 @@ def print_lookup(target, headings):
 
 
 def evaluate_index(targets, name, data, ranking, reranker=None):
-    references = data["references"]
+    references = () if ranking == "print" else data["references"]
     lexical = None
     printed = {}
     if ranking == "print":

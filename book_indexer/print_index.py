@@ -106,6 +106,11 @@ def reference_terms(path):
         return
     if path.suffix.casefold() != ".docx":
         raise ValueError("Reference index must be a .docx or .txt file")
+    for term, _ in word_index_entries(path):
+        yield term
+
+
+def word_index_entries(path):
     try:
         with ZipFile(path) as archive:
             member = archive.getinfo("word/document.xml")
@@ -114,13 +119,21 @@ def reference_terms(path):
             root = ET.fromstring(archive.read(member))
     except (KeyError, ET.ParseError) as error:
         raise ValueError("Reference index is missing a readable Word document") from error
-    for row in root.findall(".//{*}tr"):
+    tables = root.findall(".//{*}tr")
+    if not tables:
+        for para in root.findall(".//{*}p"):
+            value = "".join(node.text or "" for node in para.findall(".//{*}t"))
+            match = re.match(r"^(.+?):\s+(\d+\(.*)$", value)
+            if match:
+                yield match[1].strip(), match[2]
+        return
+    for row in tables:
         cells = row.findall("{*}tc")
         if len(cells) != 2:
             continue
         term, locators = ("".join(node.text or "" for node in cell.findall(".//{*}t")).strip() for cell in cells)
         if term and re.match(r"^\d+\s*[:(]", locators):
-            yield term
+            yield term, locators
 
 
 def focused_rows(rows, preferred):
@@ -160,6 +173,13 @@ class PrintIndex:
                 for term, pages in self.headings.items()}
 
 
+def paper_label(page, label_counts):
+    label = page["printed_label"]
+    if label and page["label_status"] in {"detected", "override"} and label_counts[label.casefold()] == 1:
+        return label
+    return f"PDF {page['physical_page']}"
+
+
 def reference_runs(pages):
     fragments = []
     for book, group in groupby(pages, attrgetter("book")):
@@ -197,9 +217,7 @@ def build_print_index(rows, report, broad=False, preferred=None):
         best = max(scores) if len(scores) > 1 else None
         for row in evidence:
             uri = row["page_uri"].partition("#page=")[0]
-            label = row["printed_label"]
-            if not label or row["label_status"] not in {"detected", "override"} or labels[uri][label.casefold()] > 1:
-                label = f"PDF {row['physical_page']}"
+            label = paper_label(row, labels[uri])
             bold = bool(row.get("pinned")) if pinned else row["score"] == best
             pages.append(PrintPage(numbers[uri], row["volume"], row["physical_page"], label, bold))
         headings[term] = sorted(pages, key=attrgetter("book", "physical_page"))
@@ -226,12 +244,12 @@ def element(parent, tag, **attrs):
     return ET.SubElement(parent, f"{{{W}}}{tag}", {f"{{{W}}}{key}": str(value) for key, value in attrs.items()})
 
 
-def paragraph(parent, value, size=20, bold=False, keep_next=False):
+def paragraph(parent, value, size=20, bold=False, keep_next=False, after=55):
     p = element(parent, "p")
     properties = element(p, "pPr")
     if keep_next:
         element(properties, "keepNext")
-    element(properties, "spacing", after=55)
+    element(properties, "spacing", after=after)
     runs = [(value, bold)] if isinstance(value, str) else value
     for text, emphasis in runs:
         run = element(p, "r")
@@ -242,6 +260,7 @@ def paragraph(parent, value, size=20, bold=False, keep_next=False):
         node = element(run, "t")
         node.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
         node.text = re.sub(r"[\x00-\x08\x0b-\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]", "", text)
+    return p
 
 
 def write_docx(path, index):
@@ -282,12 +301,53 @@ def write_docx(path, index):
     element(section_properties, "pgSz", w=11906, h=16838)
     element(section_properties, "pgMar", top=900, bottom=900, left=1100, right=1100,
             header=450, footer=450, gutter=0)
+    package_docx(path, document)
+
+
+def write_columns_docx(path, index, title):
+    document = ET.Element(f"{{{W}}}document")
+    body = element(document, "body")
+    paragraph(body, title, 30, bold=True, keep_next=True)
+    paragraph(body, "Bold page numbers mark preferred starting points. PDF marks a physical page.", 18)
+    for number, alias in index.books:
+        paragraph(body, f"{number} — {alias}", 18, after=0)
+    previous = None
+    for letter, term, references in index.rows():
+        if letter != previous:
+            paragraph(body, letter, 24, bold=True, keep_next=True)
+            previous = letter
+        paragraph(body, [(term + ": ", True), *references], 18, after=20)
+
+    section_properties = element(body, "sectPr")
+    relationship_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    reference = element(section_properties, "footerReference", type="default")
+    reference.set(f"{{{relationship_ns}}}id", "rIdFooter")
+    element(section_properties, "pgSz", w=11906, h=16838)
+    element(section_properties, "pgMar", top=700, bottom=800, left=700, right=700, header=350, footer=350, gutter=0)
+    element(section_properties, "cols", num=2, space=350)
+    footer = ET.Element(f"{{{W}}}ftr")
+    line = paragraph(footer, title + "   ·   ", 16)
+    field = element(line, "fldSimple", instr="PAGE")
+    element(element(field, "r"), "t").text = "1"
+    package_docx(path, document, footer)
+
+
+def package_docx(path, document, footer=None):
+    footer_type = ('<Override PartName="/word/footer1.xml" '
+                   'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"/>'
+                   if footer is not None else "")
     with ZipFile(path, "w", ZIP_DEFLATED) as archive:
-        archive.writestr("[Content_Types].xml", """<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+        archive.writestr("[Content_Types].xml", f"""<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
 <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
-</Types>""")
+{footer_type}</Types>""")
         archive.writestr("_rels/.rels", """<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
 <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
 </Relationships>""")
         archive.writestr("word/document.xml", ET.tostring(document, encoding="utf-8", xml_declaration=True))
+        if footer is not None:
+            archive.writestr("word/footer1.xml", ET.tostring(footer, encoding="utf-8", xml_declaration=True))
+            archive.writestr("word/_rels/document.xml.rels",
+                             '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                             '<Relationship Id="rIdFooter" Type="http://schemas.openxmlformats.org/'
+                             'officeDocument/2006/relationships/footer" Target="footer1.xml"/></Relationships>')

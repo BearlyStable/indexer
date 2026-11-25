@@ -27,6 +27,7 @@ from .evaluate import evaluate, evaluate_index, key, legacy_references, lookup_r
 from .html_export import locator, write_html
 from .native import extract, indexable_pages, line_evidence, merge_occurrences, occurrences
 from .ocr import OCRSettings, available_languages, find_tesseract
+from .paper import paper_edition
 from .print_index import book_numbers, build_print_index, reference_terms, write_docx, write_text
 from .review import Review
 from .rerank import LocalReranker, OpenRouterReranker
@@ -540,6 +541,16 @@ def main(argv=None):
     comparison.add_argument("--legacy-index", type=Path, help="compare this pdf2index text index in the exam report")
     add_legacy_mapping_options(comparison)
     add_model_options(comparison)
+    paper = commands.add_parser("paper", help="make a two-column A4 edition with optional saved pdf2index citations")
+    paper.add_argument("build_dir", type=Path, help="completed build containing index.json and build-report.json")
+    paper.add_argument("--output-dir", type=Path, required=True)
+    paper.add_argument("--title", default="Exam index")
+    paper.add_argument("--keep-pdf2index", type=Path, help="retain the headings and mapped pages of a saved text index")
+    paper.add_argument("--verify-word-index", type=Path,
+                       help="add two-column Word index citations confirmed by current book labels and page text")
+    paper.add_argument("--cover-pages", action="store_true",
+                       help="try reliable subject candidates for numbered pages with no printed citation")
+    add_legacy_mapping_options(paper)
     commands.add_parser("doctor", help="check PDF extraction, OCR, and the Windows PDF viewer")
     compare_parser = commands.add_parser("compare", help="compare a completed build with a pdf2index text index")
     compare_parser.add_argument("legacy_index", type=Path)
@@ -587,6 +598,23 @@ def main(argv=None):
     quick = arguments[0] not in commands.choices and arguments[0] not in {"-h", "--help"}
     args = parser.parse_args(["build", *arguments] if quick else arguments)
     args.quick = quick
+    if args.command == "paper":
+        try:
+            if args.volume and not args.keep_pdf2index:
+                raise ValueError("--volume maps books in a saved pdf2index file and requires --keep-pdf2index")
+            result = paper_edition(args.build_dir, args.output_dir, args.title, args.keep_pdf2index,
+                                   args.volume, args.legacy_locators, args.verify_word_index, args.cover_pages)
+        except (OSError, BadZipFile, KeyError, TypeError, ValueError) as error:
+            parser.exit(2, f"Could not prepare paper index: {error}\n")
+        print(f"{result['headings']} headings, {result['citations']} citations, {result['a4_pages']} A4 pages. "
+              f"Print index: {(args.output_dir / 'exam-index.pdf').resolve()}")
+        if result["unresolved_legacy"]:
+            print(f"{result['unresolved_legacy']} legacy locators could not be mapped.", file=sys.stderr)
+        if result["source_issues"]:
+            print("The source build was partial. See paper-report.json for affected inputs.", file=sys.stderr)
+        if result["unresolved_legacy"] or result["source_issues"]:
+            return 1
+        return 0
     if args.command == "doctor":
         print(f"Python {sys.version.split()[0]}\nPyMuPDF {version('PyMuPDF')}\nNative PDF extraction available")
         describe_ocr()

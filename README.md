@@ -39,6 +39,21 @@ The default focused print index retains definitions, explanations, exact identif
 
 Use `--reference-index "prior-index.docx"` to guide weaker heading choices with an existing two-column Word index or pdf2index text file. New terms with strong evidence can still appear. References come from the current PDFs. Use a [review TOML file](sample.review.toml) with `--review` to preserve aliases, exclusions, pins, and label corrections across builds. The `crop` command can render the source region for an evidence ID.
 
+### Prepare the edition to take into an exam
+
+Build each course separately using its individual books and workbooks. Keep the original index and practice materials in their own directories. A manifest can give the books short aliases and correct a printed page label after you have checked it.
+
+```powershell
+book-index build --manifest collection.toml --ocr --reference-index course-index.docx --output-dir prepared
+book-index paper prepared --output-dir paper --title "Course exam index" --cover-pages --verify-word-index course-index.docx --keep-pdf2index saved-index.txt --legacy-locators pdf2index-0.1.0
+```
+
+Print `paper/exam-index.pdf` at actual size on A4. It has two columns, a book key, bold preferred pages, running letter ranges, page numbers, and alphabet bookmarks. The edition also includes editable Word and plain-text copies.
+
+- `--keep-pdf2index` retains every mapped heading and citation from the saved index, including entries outside the current focused selection. Use it with the same books and editions. Check volume order and use repeatable `--volume NUMBER=ALIAS` mappings when needed. Unresolved legacy citations or a partial source build produce a nonzero status and a report.
+- `--verify-word-index` checks a two-column subject index with locators such as `1:12, 2:30–32`. A citation qualifies when its printed label resolves uniquely and the heading, acronym, or expansion occurs on that page. If the automatic ranking supplies no bold choice, these corroborated pages can mark a preferred subset. The report counts unmatched text, unreadable groups, and unmapped labels. Agreement with the source establishes a mention. A reader still needs to judge whether the page answers a clue.
+- `--cover-pages` tries up to two reliable extracted subjects for a numbered page with no citation. The short `paper-check.txt` sheet lists the pages still lacking one and leaves space to record a heading. `book-index evaluate cues.json paper/paper-report.json --ranking print` checks the edition's actual heading and citation order.
+
 ## Build a separate command index
 
 ```powershell

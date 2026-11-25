@@ -11,6 +11,7 @@ import pymupdf
 
 from book_indexer.cli import main
 from book_indexer.evaluate import evaluate
+from book_indexer.print_index import reference_terms
 
 
 class PaperLookupTests(unittest.TestCase):
@@ -126,3 +127,50 @@ class PaperLookupTests(unittest.TestCase):
         self.assertIn("TR27", data["print_headings"])
         self.assertNotIn("XZ99", data["print_headings"])
         self.assertNotIn("Surface condition", data["print_headings"])
+
+    def test_paper_edition_preserves_saved_citations_and_checks_word_ranges(self):
+        self.build_books()
+        edition = self.root / "paper"
+        legacy = self.root / "saved.txt"
+        legacy.write_text("Old spelling: 2(2) | 1(1, 99)\nCedar plots: 1(1)\n", encoding="utf-8")
+        word = self.root / "prior.docx"
+        with ZipFile(word, "w") as archive:
+            archive.writestr("word/document.xml", """<document><tbl>
+              <tr><tc><p><t>Western slope</t></p></tc><tc><p><t>1:1-2, 2:99</t></p></tc></tr>
+              <tr><tc><p><t>Western slop</t></p></tc><tc><p><t>1:1</t></p></tc></tr>
+            </tbl></document>""")
+        args = ["paper", str(self.output), "--keep-pdf2index", str(legacy), "--verify-word-index", str(word),
+                "--title", "Field guide", "--output-dir", str(edition)]
+        self.assertEqual(main(args), 1)
+        report_path = edition / "paper-report.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        self.assertEqual(report["unresolved_legacy"], 1)
+        self.assertEqual(report["verified_word_citations"], 2)
+        self.assertEqual(report["word_index_checks"]["unmapped"], 1)
+        self.assertEqual(report["word_index_checks"]["unconfirmed"], 1)
+        old = report["print_headings"]["Old spelling"]
+        self.assertEqual([(p["volume"], p["physical_page"]) for p in old], [("Book 1", 1), ("Book 2", 2)])
+        self.assertIn("Western slope", set(reference_terms(edition / "exam-index.docx")))
+        with pymupdf.open(edition / "exam-index.pdf") as document:
+            self.assertEqual(len(document), report["a4_pages"])
+            self.assertEqual(document[0].rect, pymupdf.paper_rect("a4"))
+            self.assertIn("Old spelling:", document[0].get_text())
+            self.assertIn("W", [item[1] for item in document.get_toc()])
+        self.assertEqual(evaluate(self.cues, [report_path], "print")[0]["lookups"][0]["first_acceptable_position"], 4)
+
+    def test_paper_coverage_only_adds_supported_subjects_to_uncited_pages(self):
+        self.build_books()
+        data = json.loads(self.index.read_text(encoding="utf-8"))
+        for term, pages in data["print_headings"].items():
+            data["print_headings"][term] = [p for p in pages if p["volume"] != "Book 2"]
+        for row in data["references"]:
+            if row["volume"] == "Book 2" and row["physical_page"] == 2:
+                row["needs_review"] = True
+        self.index.write_text(json.dumps(data), encoding="utf-8")
+        edition = self.root / "paper"
+        self.assertEqual(main(["paper", str(self.output), "--cover-pages", "--output-dir", str(edition)]), 0)
+        report = json.loads((edition / "paper-report.json").read_text(encoding="utf-8"))
+        self.assertEqual((report["cited_numbered_pages"], report["numbered_pages"], report["supplemental_pages"]),
+                         (3, 4, 1))
+        self.assertEqual(report["unrepresented_numbered_pages"],
+                         [dict(volume="Book 2", physical_page=2, printed_label="2")])
