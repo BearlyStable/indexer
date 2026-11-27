@@ -90,25 +90,32 @@ def inputs(patterns, manifest, report):
             yield path, alias, labels
 
 
-def authenticate(document, passwords, alias):
+def unlock_password(document, passwords, alias, *, prompt=True):
     if not document.needs_pass:
-        return True
-    if any(document.authenticate(password) for password in passwords):
-        return True
+        return ""
+    for password in passwords:
+        if document.authenticate(password):
+            return password
+    if not prompt:
+        return None
     for _ in range(3):
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", GetPassWarning)
                 password = getpass(f"Password for {alias} (Enter to skip): ")
         except (EOFError, GetPassWarning):
-            return False
+            return None
         if not password:
-            return False
+            return None
         if document.authenticate(password):
             passwords.insert(0, password)
-            return True
+            return password
         print("Incorrect password.", file=sys.stderr)
-    return False
+    return None
+
+
+def authenticate(document, passwords, alias):
+    return unlock_password(document, passwords, alias) is not None
 
 
 def atomic_write(path, writer, encoding="utf-8"):
@@ -495,7 +502,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="book-index",
         description="Build, search, and compare study indexes from PDFs.",
-        epilog='Quick start: book-index "path/to/books" --open. See book-index build --help for build options.',
+        epilog='Use pdf2index for the original alphabetical text index. '
+               'For study exports use book-index "path/to/books" --open.',
     )
     commands = parser.add_subparsers(dest="command", required=True)
     build_parser = commands.add_parser(

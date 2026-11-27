@@ -5,13 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "book-indexer"
 version = "0.1.1"
-description = "Build a searchable study index from PDF books and screenshots"
+description = "Generate pdf2index-compatible book indexes with optional cleaning and AI"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["PyMuPDF>=1.26,<3"]
+dependencies = ["PyMuPDF>=1.26,<3", "pypdfium2>=4,<6", "keybert>=0.8,<1", "sentence-transformers>=3,<6"]
 
 [project.optional-dependencies]
-semantic = ["keybert>=0.8,<1", "sentence-transformers>=3,<6"]
+semantic = []  # Compatibility with earlier install instructions.
+chatgpt = ["keyring>=25", "PyJWT[crypto]>=2.10,<3", "filelock>=3.15", "openai>=2,<3"]
 
 [project.urls]
 Repository = "https://github.com/lazyfp/indexer"
@@ -19,7 +20,12 @@ Issues = "https://github.com/lazyfp/indexer/issues"
 Releases = "https://github.com/lazyfp/indexer/releases"
 
 [project.scripts]
+pdf2index = "book_indexer.upstream:main"
+pdf2index-chatgpt = "book_indexer.chatgpt:main"
 book-index = "book_indexer.cli:main"
 
 [tool.setuptools]
 packages = ["book_indexer"]
+
+[tool.setuptools.package-data]
+book_indexer = ["UPSTREAM-LICENSE.txt"]

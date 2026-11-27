@@ -1,14 +1,50 @@
 ﻿# Book Indexer
 
-Build an A4 subject index for finding answers in your paper books during an open-book exam. The quick build uses selectable text and adds OCR for scans and images when local Tesseract is available. It produces an editable Word index and a searchable copy for preparation. The [roadmap](ROADMAP.md) gives the acceptance criteria for paper lookup.
+Generate an alphabetical subject index from an ordered set of books. The primary command, `pdf2index`, follows Philipp Herkert’s page extraction, five keyword strategies and plain-text format. The PDF cleaner and build-time AI are optional. [Upstream source at the baseline revision](https://gitlab.com/philipp.herkert/pdf2index/-/tree/54529000fc4e96d419c4b57ad2200611bda18066)
 
 ## Get started on Windows
 
-Install Python 3.11 or newer, then run these commands in PowerShell from the checkout.
+Install Python 3.11 or newer. From the checkout, use a dedicated environment so the command points to this version.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install .
+.\.venv\Scripts\Activate.ps1
+python -m pip install .
+pdf2index "Book 1.pdf" "Book 2.pdf" --out index.txt
+```
+
+The order you supply sets the book numbers. An entry such as `Tide gauge: 1(4, 9) | 2(7)` refers to two pages in book 1 and one in book 2. In each book the first two physical pages are skipped and physical page 3 is locator 1. This upstream convention assumes two preliminary pages. Folders and quoted globs sort by filename.
+
+The baseline uses PDFium page text, KeyBERT’s top 15 single words and five two-word phrases, both orders of abbreviation expansions, capitalized strings, and the first four words of the second line. It preserves case distinctions and upstream hyphen-to-underscore normalization. Blank and single-line pages can be indexed even when there is no title line.
+
+KeyBERT runs on the computer doing the build. On first use it can download the public `sentence-transformers/paraphrase-mpnet-base-v2` embedding model. Once cached, set `HF_HUB_OFFLINE=1` for offline builds, or pass `--embedding-model` with a local directory. A Hugging Face token is optional for this public model. For a smaller index using only the three text strategies, pass `--no-keybert`.
+
+### Unattended builds with optional cleaning and AI
+
+Add `--clean` to run the integrated cleaner before extracting text. It removes recognized repeated overlays and watermark annotations in memory. Originals keep their bytes. `--non-interactive` fails immediately if a PDF needs a password. For encrypted batches, pipe one password from your secret manager into `--password-stdin`. An interactive terminal prompts without echo and reuses successful passwords.
+
+Each AI option runs **during indexing**. The model can add up to six headings per page from the first 4,000 normalized characters. The indexer checks each suggestion against the excerpt and assigns the book and page. Selecting a hosted provider sends those excerpts to that provider. If a model request fails, the build writes the baseline plus any verified additions, reports how many pages received AI processing, and returns a nonzero status.
+
+| AI option | One-time setup | Build flag |
+| --- | --- | --- |
+| Local Ollama | Install Ollama and run `ollama pull qwen2.5:0.5b`, or pull another local instruct model. | `--ollama-model qwen2.5:0.5b --start-ollama` launches a local server for the build. Omit `--start-ollama` for an existing local server. |
+| OpenRouter | Set `OPENROUTER_API_KEY` and choose a model with structured output support. | `--openrouter-model <provider/model>`, optionally with `--openrouter-zdr` |
+| ChatGPT plan | Install `python -m pip install ".[chatgpt]"` and run `pdf2index-chatgpt login` once. Authorize plan usage in the browser, then run `pdf2index-chatgpt models` to see the model IDs available to that account. | `--chatgpt-model <model-id>` renews access with the saved registration. |
+| Claude Code | Install a current native Claude Code CLI with `--safe-mode`, sign in using `claude auth login`, and check its billing source under the OS user running the build. | `--claude` runs the signed-in CLI in print mode with tools disabled. |
+
+```powershell
+pdf2index ".\books\*.pdf" --clean --non-interactive --ollama-model qwen2.5:0.5b --start-ollama --out index-local.txt
+```
+
+Managed Ollama startup first looks on `PATH`. It also recognizes a portable runtime under `.venv/ollama/` with its platform executable, libraries and optional `models/` directory. The build starts it on loopback and shuts it down on exit.
+
+Run scheduled builds under the same OS account used during setup, with access to the model cache and any required keychain. ChatGPT sign-in stores encrypted session data outside the project, with the encryption key in the OS keychain. Use `pdf2index-chatgpt logout` to disconnect. Use `--account NAME` during setup and `--chatgpt-account NAME` during a build to select another registration. Provider plan eligibility, usage limits and billing apply. [ChatGPT plan usage](https://developers.openai.com/siwc/token-sharing-open-source) · [Claude Code automation](https://code.claude.com/docs/en/headless) · [Claude Code authentication terms](https://code.claude.com/docs/en/legal-and-compliance)
+
+### Existing study, OCR and paper workflow
+
+The separate `book-index` command generates Word, printable A4, HTML and evidence exports. Its folder shortcut uses selectable text plus OCR when Tesseract is installed. It uses its own ranking and page-label rules. The remaining sections describe this workflow. [Paper lookup criteria](ROADMAP.md)
+
+```powershell
 $indexer = ".\.venv\Scripts\book-index.exe"
 & $indexer doctor
 & $indexer "C:\path\to\books"
@@ -68,10 +104,9 @@ The extractor recognizes single-line local inspection commands such as `ls -la`,
 
 ### Try the pdf2index-style print profile
 
-Install the optional semantic dependencies from this checkout, then request the profile explicitly.
+Request the broad study profile explicitly.
 
 ```powershell
-python -m pip install ".[semantic]"
 book-index "C:\path\to\books" --print-profile pdf2index --output-dir "C:\path\to\study-broad"
 ```
 
@@ -130,9 +165,11 @@ book-index ask "your clue" --openrouter-model "<provider/model>"
 Remove-Item Env:OPENROUTER_API_KEY
 ```
 
-OpenRouter reranks up to 12 already retrieved references for a lookup. Normal index generation runs locally, and the model uses page references from the local build. Use a synthetic index for your first hosted test.
+For `book-index ask`, OpenRouter reranks up to 12 already retrieved references. For the primary `pdf2index` command it adds headings during the build when selected explicitly.
 
 ## Verify a checkout
+
+To run the live compatibility test, clone the upstream revision linked above and install its CLI dependency `typer` in the test environment. Cache the default embedding model once. Set `PDF2INDEX_UPSTREAM` to the checkout directory. To run the additional local LLM test, set `PDF2INDEX_TEST_OLLAMA_MODEL=qwen2.5:0.5b` with the model installed. Run `python -m unittest discover -s tests -p test_upstream.py -v`. The first comparison uses upstream’s two public example books. The local LLM comparison uses three synthetic subject pages.
 
 Install the source package, then run the tests and build the synthetic collection. With local English OCR installed, the benchmark expects all 68 targets, including 28 image-only targets.
 

@@ -3,10 +3,12 @@
 from http.client import HTTPConnection, HTTPSConnection, HTTPException
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import socket
 import subprocess
+import sys
 from time import monotonic, sleep
 
 
@@ -84,12 +86,18 @@ class LocalReranker(Reranker):
 
     def launch(self):
         executable = shutil.which("ollama")
+        env = dict(os.environ)
         if not executable:
-            raise ValueError("Ollama executable unavailable")
+            portable = Path(sys.prefix) / "ollama" / ("ollama.exe" if os.name == "nt" else "ollama")
+            if not portable.is_file():
+                raise ValueError("Ollama executable unavailable")
+            executable = str(portable)
+            if (portable.parent / "models").is_dir():
+                env.setdefault("OLLAMA_MODELS", str(portable.parent / "models"))
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             self.port = listener.getsockname()[1]
-        env = dict(os.environ, OLLAMA_HOST=f"127.0.0.1:{self.port}", OLLAMA_NO_CLOUD="1")
+        env.update(OLLAMA_HOST=f"127.0.0.1:{self.port}", OLLAMA_NO_CLOUD="1")
         env.pop("OPENROUTER_API_KEY", None)
         self.process = subprocess.Popen(
             [executable, "serve"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

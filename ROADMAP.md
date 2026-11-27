@@ -1,6 +1,12 @@
 ﻿# Exam indexer roadmap
 
-## Product goal
+## Upstream compatibility
+
+The primary deliverable is a continuation of Philipp Herkert’s pdf2index. An ordinary `pdf2index` build should reproduce upstream headings, spellings, book order, locators and text formatting on the same inputs with the same model and dependencies. Recheck that contract against the pinned upstream revision whenever extraction or selection changes.
+
+Cleaning and build-time LLM assistance are opt-in. Compare newly recovered lookups, false headings, elapsed time and provider usage against the baseline on the same books. The paper workflow and measurements below apply to `book-index`. [Upstream baseline](https://gitlab.com/philipp.herkert/pdf2index/-/tree/54529000fc4e96d419c4b57ad2200611bda18066)
+
+## Paper index goal
 
 Help a reader turn a clue they remember during an open-book exam into the book and page that answers the question. The index should surface definitions, comparisons, defaults, exceptions, identifiers, and information found in tables or screenshots. It should leave out licensing marks, running headers, generic fragments, and incidental references that make the answer harder to find.
 

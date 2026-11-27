@@ -25,7 +25,7 @@ def allowed(parts, *, source):
         return False
     directory, name = parts
     if directory == "book_indexer":
-        return re.fullmatch(r"[a-z_]+\.py", name) is not None
+        return name == "UPSTREAM-LICENSE.txt" or re.fullmatch(r"[a-z_]+\.py", name) is not None
     if source and directory == "tests":
         return re.fullmatch(r"test_[a-z_]+\.py", name) is not None
     metadata = directory == "book_indexer.egg-info" if source else (
