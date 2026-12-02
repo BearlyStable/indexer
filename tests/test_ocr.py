@@ -4,8 +4,12 @@ from unittest.mock import patch
 
 import pymupdf
 
-from book_indexer.native import extract
+from book_indexer.extract import read_page
 from book_indexer.ocr import Line, OCRSettings, Word, available_languages, find_tesseract, regions
+
+
+def extract(document, settings):
+    return [read_page(page, settings) for page in document]
 
 
 class OCRTests(unittest.TestCase):
@@ -20,9 +24,9 @@ class OCRTests(unittest.TestCase):
         with pymupdf.open() as doc:
             doc.new_page().insert_text((50, 80), "Native title")
             with patch("book_indexer.ocr.subprocess.run", side_effect=subprocess.TimeoutExpired("tesseract", 1)) as run:
-                page = extract(doc, {}, OCRSettings())[0]
+                page = extract(doc, OCRSettings())[0]
                 run.assert_not_called()
-                page = extract(doc, {}, OCRSettings(full_page=True, timeout=1))[0]
+                page = extract(doc, OCRSettings(full_page=True, timeout=1))[0]
                 self.assertEqual(run.call_count, 1)
                 self.assertIn("timed out", page.ocr_errors[0])
                 self.assertEqual([line.text for line in page.lines], ["Native title"])
@@ -34,24 +38,24 @@ class OCRTests(unittest.TestCase):
             low = Word("Lamp", pymupdf.Rect(5, 90, 45, 105), 41)
             high = Word("Lamp", low.box, 95)
             with patch("book_indexer.ocr.recognize", side_effect=[[[low]], [[high]]]) as recognize:
-                page = extract(doc, {}, OCRSettings())[0]
+                page = extract(doc, OCRSettings())[0]
                 self.assertEqual([call.args[-1] for call in recognize.call_args_list], [200, 300])
                 self.assertEqual((page.ocr_retries, page.ocr_empty), (1, 0))
                 self.assertFalse(page.lines[0].review)
                 self.assertEqual(page.lines[0].confidence, 95)
             with patch("book_indexer.ocr.recognize", side_effect=[[[low]], RuntimeError("retry failed")]):
-                page = extract(doc, {}, OCRSettings())[0]
+                page = extract(doc, OCRSettings())[0]
                 self.assertTrue(page.lines[0].review)
                 self.assertIn("retry failed", page.ocr_errors[0])
             with patch("book_indexer.ocr.recognize", return_value=[]):
-                page = extract(doc, {}, OCRSettings())[0]
+                page = extract(doc, OCRSettings())[0]
                 self.assertEqual((page.ocr_retries, page.ocr_empty), (1, 1))
 
     def test_bad_engine_output_reported(self):
         with pymupdf.open() as doc:
             doc.new_page()
             with patch("book_indexer.ocr.subprocess.run", return_value=subprocess.CompletedProcess([], 0, b"no TSV")):
-                page = extract(doc, {}, OCRSettings())[0]
+                page = extract(doc, OCRSettings())[0]
                 self.assertIn("invalid TSV", page.ocr_errors[0])
 
 
@@ -77,7 +81,7 @@ class RealTesseractTests(unittest.TestCase):
                 page.insert_image(target, pixmap=image, rotate=rotation)
                 page.set_cropbox(pymupdf.Rect(15, 30, 450, 610))
                 page.set_rotation(rotation)
-            for page, extracted in zip(doc, extract(doc, {}, self.settings)):
+            for page, extracted in zip(doc, extract(doc, self.settings)):
                 with self.subTest(rotation=page.rotation):
                     self.assertEqual(extracted.ocr_errors, [])
                     (line,) = [line for line in extracted.lines if line.source == "ocr-region"]
@@ -99,7 +103,7 @@ class RealTesseractTests(unittest.TestCase):
                 if mixed:
                     page.insert_text((60, 157), "Native caption", fontsize=16)
                     page.insert_text((60, 300), "Silver lantern", fontsize=16)
-            scan, mixed = extract(doc, {}, self.settings)
+            scan, mixed = extract(doc, self.settings)
             self.assertEqual(scan.ocr_errors + mixed.ocr_errors, [])
             self.assertEqual([(l.text, l.source) for l in scan.lines], [("Silver lantern", "ocr-page")])
             self.assertCountEqual([(l.text, l.source) for l in mixed.lines], [
@@ -113,5 +117,5 @@ class RealTesseractTests(unittest.TestCase):
             page = doc.new_page()
             page.insert_text((55, 110), "A native caption", fontsize=16)
             page.insert_image(pymupdf.Rect(55, 180, 235, 228), pixmap=canvas.get_pixmap(dpi=72))
-            extracted = extract(doc, {}, self.settings)[0]
+            extracted = extract(doc, self.settings)[0]
             self.assertIn(("Event ID 4624", "ocr-region"), [(line.text, line.source) for line in extracted.lines])

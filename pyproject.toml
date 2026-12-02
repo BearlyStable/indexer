@@ -4,14 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "book-indexer"
-version = "0.1.1"
-description = "Generate pdf2index-compatible book indexes with optional cleaning and AI"
+version = "0.2.0"
+description = "Build a printable index of course books for open-book exams"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = ["PyMuPDF>=1.26,<3", "pypdfium2>=4,<6", "keybert>=0.8,<1", "sentence-transformers>=3,<6"]
+# PyMuPDF 2 makes a layout model, onnxruntime and numpy mandatory. Nothing here uses them.
+dependencies = ["PyMuPDF>=1.26,<2"]
 
 [project.optional-dependencies]
-semantic = []  # Compatibility with earlier install instructions.
+pdf2index = ["pypdfium2>=4,<6", "keybert>=0.8,<1", "sentence-transformers>=3,<6"]
 chatgpt = ["keyring>=25", "PyJWT[crypto]>=2.10,<3", "filelock>=3.15", "openai>=2,<3"]
 
 [project.urls]
@@ -20,9 +21,9 @@ Issues = "https://github.com/lazyfp/indexer/issues"
 Releases = "https://github.com/lazyfp/indexer/releases"
 
 [project.scripts]
+book-index = "book_indexer.cli:main"
 pdf2index = "book_indexer.upstream:main"
 pdf2index-chatgpt = "book_indexer.chatgpt:main"
-book-index = "book_indexer.cli:main"
 
 [tool.setuptools]
 packages = ["book_indexer"]

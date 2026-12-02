@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 import webbrowser
 
-from .rerank import request_json
+from .suggest import request_json
 
 
 ISSUER = "https://auth.openai.com"

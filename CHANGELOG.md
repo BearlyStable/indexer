@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0
+
+A redesign around one job: the printed index for an open-book exam.
+
+- `book-index BOOKS...` is the whole interface. It replaces the eleven subcommands, the collection manifest, review overrides, wordbooks, reranking and the legacy-index comparison.
+- Headings are chosen from the evidence a human indexer uses: titles, bold and italic terms, definitions, abbreviations, names, commands, exact identifiers and phrases a page dwells on. The fixed starter-term list is gone.
+- References cite printed page numbers, detected per book from headers and footers, including roman front matter and chapter-style numbers. `--first-page` and `--pdf-pages` override detection.
+- Output is a two-column A4 or Letter PDF, an editable Word file, HTML with a filter box, text, CSV and JSON. Every heading records why it was kept. `report.txt` says how each book was read.
+- `--detail compact|standard|full`, `--terms FILE` and `--ignore FILE` control what goes in.
+- `--ai ollama:MODEL|claude|openrouter:MODEL|chatgpt:MODEL` adds model suggestions, verified against the page and cached.
+- `scripts/gold_eval.py` scores an index against a book's own back-of-book index. The README reports the results.
+- PyMuPDF is the only required dependency, held below version 2. `pdf2index`, the reimplementation of the original tool, moved its KeyBERT and pypdfium2 requirements to the `pdf2index` extra and lost its AI flags.
+- The extraction cache moved to the user cache folder.
+
 ## 0.1.1
 
 - Corrected locator tests to account for macOS temporary-directory symlinks and Windows short paths.

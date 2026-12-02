@@ -3,31 +3,50 @@
 Use Python 3.11 or later and install the checkout in a virtual environment.
 
 ```sh
-python -m pip install -e .
-python -m unittest discover -s tests -v
-python benchmark.py benchmark-data
-book-index benchmark-data --no-ocr --output-dir index-output/native
-python benchmark.py benchmark-data --score index-output/native/index.csv --require native
+python -m pip install -e ".[pdf2index]"
+python -m unittest discover -s tests -t .
 ```
 
-With Tesseract and English language data installed, run the visual regression.
+The tests generate their own PDFs. With Tesseract and English language data installed, `tests/test_ocr.py` also runs its real OCR checks; without them those tests are skipped.
+
+## Changing which headings are chosen
+
+Selection lives in `book_indexer/terms.py` (`Harvest.keep`). Judge a change by measurement, not by a favourite example. Get a book that has its own index, find the PDF pages of that index, and score before and after:
 
 ```sh
-book-index benchmark-data --ocr --output-dir index-output/hybrid
-python benchmark.py benchmark-data --score index-output/hybrid/index.csv --require all
+python scripts/gold_eval.py thinkpython2.pdf --index-pages 233-244 --detail compact --detail standard --detail full
+python scripts/gold_eval.py thinkpython2.pdf --index-pages 233-244 --misses 40
 ```
 
-Include the command, Python version, platform, and a synthetic reproducer when reporting an issue. Keep source books, derived index files, caches, and credentials out of the repository and issue tracker.
+The README table lists the three books used so far and their scores. A change should raise the share of the author's terms that are found, or cut the number of headings, without giving up much of the other. Report both numbers in the pull request.
+
+## How the code is laid out
+
+| Module | Job |
+| --- | --- |
+| `extract.py`, `ocr.py`, `cleaning.py`, `cache.py` | Read PDF pages into lines that keep their typography |
+| `labels.py` | Work out the printed page number of every page |
+| `layout.py` | Drop headers, footers and stamps; group lines into headings, paragraphs and code |
+| `terms.py`, `identifiers.py`, `words.py` | Gather evidence and choose the headings |
+| `build.py` | Run the steps above and choose the pages cited for each heading |
+| `render.py` | Write the PDF, Word, HTML, text, CSV and JSON files |
+| `suggest.py`, `chatgpt.py` | Optional model suggestions |
+| `cli.py`, `files.py` | The `book-index` command |
+| `upstream.py` | The `pdf2index` command, a reimplementation of the original tool |
+
+## Reporting an issue
+
+Include the command, Python version, platform, and a synthetic reproducer. Keep source books, generated indexes, caches and credentials out of the repository and the issue tracker.
 
 ## Releasing
 
-Update the package version and changelog together. Confirm CI on the commit, then push an annotated tag matching the package version, such as `v0.1.0`. The release workflow reruns CI, checks the source and wheel distributions, and publishes them with SHA-256 checksums on GitHub.
+Update the package version and changelog together. Confirm CI on the commit, then push an annotated tag matching the package version, such as `v0.2.0`. The release workflow reruns CI, checks the source and wheel distributions, and publishes them with SHA-256 checksums on GitHub.
 
 ```sh
 python -m pip install build twine
 python -m build
 python -m twine check --strict dist/*
-python scripts/check_release.py dist v0.1.0
+python scripts/check_release.py dist v0.2.0
 ```
 
 Use a clean `dist` directory for the local release check. Keep previous release tags and artifacts intact when publishing corrections.

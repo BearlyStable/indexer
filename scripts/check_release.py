@@ -11,8 +11,7 @@ from zipfile import ZipFile
 
 SOURCE_FILES = {
     "PKG-INFO", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "ROADMAP.md", "MANIFEST.in", "pyproject.toml",
-    "setup.cfg", "benchmark.py", "sample.collection.toml", "sample.english.txt",
-    "sample.technical.txt", "sample.lookups.json", "sample.review.toml",
+    "setup.cfg",
 }
 METADATA = {"PKG-INFO", "SOURCES.txt", "dependency_links.txt", "entry_points.txt",
             "requires.txt", "top_level.txt", "METADATA", "WHEEL", "RECORD"}
@@ -27,7 +26,9 @@ def allowed(parts, *, source):
     if directory == "book_indexer":
         return name == "UPSTREAM-LICENSE.txt" or re.fullmatch(r"[a-z_]+\.py", name) is not None
     if source and directory == "tests":
-        return re.fullmatch(r"test_[a-z_]+\.py", name) is not None
+        return re.fullmatch(r"(?:test_[a-z_]+|support|__init__)\.py", name) is not None
+    if source and directory == "scripts":
+        return name == "gold_eval.py"
     metadata = directory == "book_indexer.egg-info" if source else (
         re.fullmatch(r"book_indexer-[\w.]+\.dist-info", directory) is not None
     )

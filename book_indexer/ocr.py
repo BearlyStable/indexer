@@ -24,6 +24,8 @@ class Line:
     source: str = "native"
     confidence: float | None = None
     review: bool = False
+    marks: list = field(default_factory=list)  # [start, end, style] runs; style holds b, i and m
+    block: int = -1  # lines of one paragraph share a block number
 
 
 @dataclass(frozen=True)
