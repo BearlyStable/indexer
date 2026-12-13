@@ -143,8 +143,8 @@ Measured, not guessed. Three freely available books come with an index made by t
 | | version 0.1, focused / broad | 721 / 4,664 | 13% / 50% |
 | | original pdf2index, text strategies | 1,017 | 10% |
 | Pro Git, version 2.1 (103) | `book-index --detail compact` | 912 | 55% |
-| | `book-index` | 1,361 | 63% |
-| | `book-index --detail full` | 3,111 | 66% |
+| | `book-index` | 1,362 | 63% |
+| | `book-index --detail full` | 3,112 | 66% |
 | | version 0.1, focused / broad | 939 / 4,426 | 30% / 66% |
 | | original pdf2index, text strategies | 923 | 10% |
 
@@ -155,6 +155,21 @@ To repeat a measurement:
 ```sh
 python scripts/gold_eval.py thinkpython2.pdf --index-pages 233-244 --detail standard --misses 20
 ```
+
+### Can a reader find it?
+
+Matching an author's index measures one thing. Another is whether the heading you would think of leads to the page you need. `scripts/lookup_eval.py` takes one or more `index.json` files and a JSON list of questions you expect to look up, each with the pages that answer it:
+
+```json
+[{"id": "Q1", "text": "Which port does HTTPS use? 80, 443 or 8080", "pages": ["1:58", "2:7-9"]},
+ {"id": "Q2", "text": "A question that no book answers"}]
+```
+
+```sh
+python scripts/lookup_eval.py out/index.json questions.json
+```
+
+It reports how many answer pages are cited at all, and how many have a heading that also occurs in the question or its options, on the exact pages and within two pages of them. `--detail` levels can be compared by passing several index files. `--verbose` lists the matching headings and `--lenient` accepts a heading whose words occur in any order.
 
 ### Limits
 

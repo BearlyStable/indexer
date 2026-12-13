@@ -1,0 +1,200 @@
+"""Check whether a reader could look up the answer to a question in a generated index.
+
+A back-of-book index is only useful if the heading a reader thinks of leads to the right page. Give this
+script an index written by book-index (index.json) and a list of questions with the pages that answer
+them, and it reports, for each question:
+
+  cited       some heading cites one of the answer pages
+  findable    one of those headings also occurs in the question or its answer options, so a reader
+              who scans the index for a word of the question lands on the answer
+
+    python scripts/lookup_eval.py out/index.json questions.json
+
+The questions file is JSON, a list of objects. "text" is what a reader sees (the question and its
+options), "pages" says where the answer is. A page is BOOK:PAGE or BOOK:FIRST-LAST, where BOOK is the
+number the index gives the book and PAGE is the printed page label. BOOK: can be left out for the first
+book. Questions without pages are counted and skipped.
+
+    [{"id": "Q1", "text": "Which port does HTTPS use? 80, 443, 8080", "pages": ["1:58", "2:7-9"]},
+     {"id": "Q2", "text": "...", "pages": "3:135, 3:140"},
+     {"id": "Q3", "text": "A question that no book answers"}]
+
+Pass several index files to compare detail levels. Answer keys are often a page or two out, so each
+index is scored twice: on the exact pages and within --window pages of them.
+
+Matching is deliberately generous in one way: a heading that occurs in a wrong option counts too, because
+a reader scanning the index cannot know which option is right. Use --verbose to see which headings matched
+and judge for yourself, or --lenient to also accept a heading whose words all occur in the text in any order.
+"""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+
+MIN_FORM = 3  # Characters a heading form needs before it can match; shorter ones would match anywhere.
+
+
+def tokens(text):
+    return re.findall(r"\w+[+#]*", text.casefold())
+
+
+def normalise(text):
+    return " ".join(tokens(text))
+
+
+def forms(heading):
+    """The ways a reader may spell a heading: all of it, and each side of a trailing "(...)"."""
+    found = {normalise(heading)}
+    match = re.fullmatch(r"(.*?)\s*\((.*)\)", heading.strip())
+    if match:
+        found |= {normalise(match[1]), normalise(match[2])}
+    return {form for form in found if len(form) >= MIN_FORM}
+
+
+def parse_pages(spec, default_book=1):
+    """Pages as (book, first, last) with labels as text. Raises ValueError for text it cannot read."""
+    if isinstance(spec, str):
+        spec = [part for part in re.split(r"[;,]\s*", spec) if part.strip()]
+    spans = []
+    for item in spec:
+        match = re.fullmatch(r"\s*(?:(\d+)\s*:\s*)?([^\s:\-–]+)(?:\s*[-–]\s*([^\s:\-–]+))?\s*", str(item))
+        if not match:
+            raise ValueError(f"cannot read the page {item!r}; write BOOK:PAGE or BOOK:FIRST-LAST")
+        book, first, last = match.groups()
+        spans.append((int(book) if book else default_book, first, last))
+    return spans
+
+
+def expand(spans, window=0):
+    """Every (book, label) a list of spans covers, widened by window pages on each side for numbers."""
+    pages = set()
+    for book, first, last in spans:
+        if first.isdigit() and (last is None or last.isdigit()):
+            low, high = int(first), int(last if last is not None else first)
+            if high < low:
+                raise ValueError(f"the page range {first}-{last} runs backwards")
+            pages |= {(book, str(number)) for number in range(max(low - window, 0), high + window + 1)}
+        else:
+            pages |= {(book, first)} | ({(book, last)} if last else set())
+    return pages
+
+
+def load_index(path):
+    """Headings by page: {(book, label): {heading, ...}}."""
+    try:
+        entries = json.loads(Path(path).read_text(encoding="utf-8"))["entries"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise SystemExit(f"{path}: not an index.json written by book-index ({error})")
+    by_page = {}
+    for entry in entries:
+        for ref in entry["refs"]:
+            by_page.setdefault((ref["book"], str(ref["page"])), set()).add(entry["term"])
+    return by_page
+
+
+def load_questions(path):
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(raw, list):
+            raise ValueError("expected a list of questions")
+        questions = []
+        for number, item in enumerate(raw, 1):
+            label = str(item.get("id", number))
+            try:
+                spans = parse_pages(item["pages"]) if item.get("pages") else []
+            except ValueError as error:
+                raise ValueError(f"question {label}: {error}")
+            questions.append({"id": label, "text": str(item.get("text", "")), "spans": spans})
+    except (OSError, ValueError, AttributeError, TypeError) as error:
+        raise SystemExit(f"{path}: {error}")
+    return questions
+
+
+def matches(heading, padded, words, lenient):
+    for form in forms(heading):
+        if f" {form} " in padded:
+            return True
+        if lenient and words.issuperset(form.split()):
+            return True
+    return False
+
+
+def lookup(by_page, question, window=0, lenient=False):
+    """Result for one question on the pages it names, widened by window."""
+    pages = expand(question["spans"], window)
+    headings = set().union(*(by_page.get(page, set()) for page in pages))
+    text = normalise(question["text"])
+    padded, words = f" {text} ", set(text.split())
+    return {"cited": bool(headings),
+            "matched": sorted(heading for heading in headings if matches(heading, padded, words, lenient)),
+            "headings": len(headings)}
+
+
+def evaluate(by_page, questions, window=2, lenient=False):
+    rows = []
+    for question in questions:
+        if not question["spans"]:
+            continue
+        exact = lookup(by_page, question, 0, lenient)
+        near = lookup(by_page, question, window, lenient) if window else exact
+        rows.append({"id": question["id"], "exact": exact, "near": near})
+    pages = set().union(*(expand(q["spans"]) for q in questions if q["spans"]))
+    per_page = [len(by_page.get(page, ())) for page in pages]
+    return {"rows": rows, "skipped": sum(not q["spans"] for q in questions),
+            "per_page": sum(per_page) / len(per_page) if per_page else 0}
+
+
+def percent(count, total):
+    return f"{count}/{total} ({100 * count / total:.0f}%)" if total else "0/0"
+
+
+def report(name, result, window, verbose, misses):
+    rows = result["rows"]
+    total = len(rows)
+    print(f"{name}")
+    print(f"  questions with answer pages   {total}   (skipped without pages: {result['skipped']})")
+    if not total:
+        return
+    for label, key in (("exact pages", "exact"), (f"within {window} pages", "near")):
+        if key == "near" and not window:
+            continue
+        cited = sum(row[key]["cited"] for row in rows)
+        found = sum(bool(row[key]["matched"]) for row in rows)
+        print(f"  {label:<28}  cited {percent(cited, total):<14} findable {percent(found, total)}")
+    print(f"  headings on an answer page    {result['per_page']:.1f} on average")
+    key = "near" if window else "exact"
+    lost = [row["id"] for row in rows if not row[key]["matched"]]
+    if lost and misses > 0:
+        shown = ", ".join(lost[:misses]) + (f" and {len(lost) - misses} more" if len(lost) > misses else "")
+        print(f"  not findable{' within ' + str(window) + ' pages' if window else ''}: {shown}")
+    if verbose:
+        for row in rows:
+            matched = row[key]["matched"]
+            print(f"    {row['id']:<10} {len(matched):>3} matching   {'; '.join(matched[:5])}")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("index", type=Path, nargs="+", help="index.json files written by book-index")
+    parser.add_argument("questions", type=Path, help="JSON file: questions with their answer pages")
+    parser.add_argument("--window", type=int, default=2, metavar="N",
+                        help="also score pages within N of the answer pages (default 2; 0 for exact pages only)")
+    parser.add_argument("--lenient", action="store_true",
+                        help="also accept a heading whose words all occur in the text, in any order")
+    parser.add_argument("--verbose", action="store_true", help="list the matching headings of every question")
+    parser.add_argument("--misses", type=int, default=20, metavar="N", help="list up to N questions not found")
+    args = parser.parse_args(argv)
+    if args.window < 0:
+        parser.error("--window cannot be negative")
+    questions = load_questions(args.questions)
+    for path in args.index:
+        report(str(path), evaluate(load_index(path), questions, args.window, args.lenient),
+               args.window, args.verbose, args.misses)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

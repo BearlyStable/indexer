@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `scripts/lookup_eval.py` checks whether a reader can find the answer to a question: for each question with known answer pages it reports whether a heading cites them and whether a heading from the question leads there.
 - Locked PDFs are unlocked before their pages are counted. Books with encrypted object streams were reported as "not a PDF with pages" even with the right password.
 - Command output is no longer taken for a table of contents: hash-cracker status, `ipconfig` and log lines with a repeated final number keep their pages in the index.
 - PowerShell cmdlets are also listed under the name after the verb: `Invoke-AADIntReconAsOutsider` can be found under `AADIntReconAsOutsider`, the way a question or a script may spell it. Only distinctive CamelCase names get the second entry (`ChildItem`, `SecureString`), not `Process` or `Content`.
