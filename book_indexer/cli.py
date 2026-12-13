@@ -98,6 +98,10 @@ def parser():
     content.add_argument("--pages", type=int, metavar="N",
                          help="fit the printed index into N pages: keep the strongest headings that fit and list "
                               "the rest in left-out.csv. Replaces --detail; pages are counted in the PDF layout")
+    content.add_argument("--refs", type=int, metavar="N",
+                         help="most pages one heading cites (default: 6 compact, 10 standard, 16 full; pages the "
+                              "book sets the term apart on can raise it to twice that). A lower number fits more "
+                              "headings in a printed page, a higher one makes each heading easier to land on")
     content.add_argument("--terms", type=Path, metavar="FILE", action="append", default=[],
                          help="text file of headings to index wherever the books mention them, one per line")
     content.add_argument("--ignore", type=Path, metavar="FILE", action="append", default=[],
@@ -165,6 +169,8 @@ def main(argv=None):
             cli.error(f"--formats takes any of: {', '.join(FORMATS)}")
         if args.pages is not None and args.pages < 1:
             cli.error("--pages must be at least 1")
+        if args.refs is not None and args.refs < 1:
+            cli.error("--refs must be at least 1")
         if args.pages and args.detail:
             cli.error("--pages decides the detail itself; drop --detail")
         if not 6 <= args.font_size <= 14:
@@ -185,8 +191,8 @@ def main(argv=None):
         if output in books or output.suffix.casefold() == ".pdf":
             cli.error("--output is a folder, not a PDF")
 
-        options = BuildOptions(detail=args.detail or "standard", budget=args.pages or 0, clean=not args.no_clean,
-                               progress=say)
+        options = BuildOptions(detail=args.detail or "standard", budget=args.pages or 0, refs=args.refs or 0,
+                               clean=not args.no_clean, progress=say)
         options.titles = dict(zip(books, args.name))
         options.first_page = {0: 1} if args.pdf_pages else first_pages(args.first_page)
         for path in args.terms:

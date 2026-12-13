@@ -62,6 +62,7 @@ Useful options (`book-index --help` lists all of them):
 | `--detail compact` | Fewer headings: mostly what the books themselves mark as a subject |
 | `--detail full` | More headings: everything plausible |
 | `--pages N` | Fit the printed index into N pages, keeping the strongest headings (see below) |
+| `--refs N` | Most pages one heading cites: 6 with `--detail compact`, 10 by default, 16 with `--detail full` |
 | `--terms FILE` | Always index the words and phrases in this file (one per line) where the books mention them |
 | `--ignore FILE` | Never print these headings |
 | `--first-page N` | Printed page 1 is PDF page N, for when detection gets it wrong (`2=7` sets it for book 2 only) |
@@ -129,6 +130,8 @@ At the page count of each level, the strongest headings beat the level itself, b
 | Think Python | 5 / 7 | 53% / 61% | 54% / 62% |
 | The Linux Command Line | 10 / 14 | 51% / 61% | 55% / 63% |
 | Pro Git | 8 / 12 | 55% / 63% | 60% / 66% |
+
+`--refs N` sets how many pages one heading may cite: 6 with `--detail compact`, 10 by default, 16 with `--detail full`. Pages where the book sets a term apart (a title, a definition, bold type) can bring a heading to twice that, and the terms in your `--terms` file and exact lookups cite every page. With a page limit the number is a trade: a lower one fits a few more headings in the same pages, a higher one gives each heading more places to land on. On the three public books the default scored best at equal page counts (the author's pages cited: 57% with 4, 59% with 8, 60% with 10, 58% with 16). On question lookups in slide-style books a higher number found the answer page more often. Leave it alone unless you know which way you want to lean.
 
 ## Optional: model suggestions
 

@@ -13,7 +13,7 @@ import pymupdf
 
 from book_indexer.cli import first_pages, main
 from book_indexer.files import collect_pdfs
-from tests.support import course_book, make_book
+from tests.support import FILLER, course_book, make_book
 
 
 def run(*arguments, stdin=""):
@@ -160,3 +160,36 @@ class PageBudgetTests(unittest.TestCase):
         self.assertEqual(run(self.book, "--pages", 5, "--detail", "full")[0], 2)
         self.assertEqual(run(self.book, "--pages", 0)[0], 2)
         self.assertEqual(run(self.book, "--pages", -3)[0], 2)
+
+
+class ReferenceOptionTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = TemporaryDirectory()
+        self.root = Path(self.folder.name)
+        self.addCleanup(self.folder.cleanup)
+        words = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november".split()
+        pages = [[("h2", f"Topic {word}"), ("p", f"On host {word} the intruder used lateral movement, and more "
+                                                  f"lateral movement. {FILLER}")] for word in words]
+        self.book = self.root / "book.pdf"
+        make_book(self.book, pages, numbers=range(1, 15))
+        environment = patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.root / "cache"),
+                                              "LOCALAPPDATA": str(self.root / "cache")})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def line(self, *options):
+        out = self.root / "out"
+        code, _, stderr = run(self.book, "-o", out, "--formats", "txt", "--no-cache", *options)
+        self.assertEqual(code, 0, stderr)
+        return next(line for line in (out / "index.txt").read_text(encoding="utf-8").splitlines()
+                    if line.startswith("lateral movement:"))
+
+    def test_refs_sets_how_many_pages_a_heading_cites(self):
+        self.assertEqual(self.line(), "lateral movement: 1-10")
+        self.assertEqual(self.line("--refs", "4"), "lateral movement: 1-4")
+        self.assertEqual(self.line("--refs", "30"), "lateral movement: 1-14")
+        self.assertEqual(self.line("--pages", "5", "--refs", "2"), "lateral movement: 1, 2")
+
+    def test_refs_must_be_a_positive_number(self):
+        self.assertEqual(run(self.book, "--refs", "0")[0], 2)
+        self.assertEqual(run(self.book, "--refs", "-2")[0], 2)

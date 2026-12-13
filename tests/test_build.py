@@ -245,3 +245,30 @@ class BudgetTierTests(unittest.TestCase):
         self.assertTrue(found["pass the hash"].protected)
         self.assertTrue(found["event id 4624"].protected)
         self.assertFalse(found["mimikatz"].protected)
+
+
+class ReferenceCapTests(unittest.TestCase):
+    """How many pages one heading cites: the number its detail level uses, unless --refs says otherwise."""
+
+    @staticmethod
+    def cited(**options):
+        words = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november".split()
+        pages = [[("h2", f"Topic {word}"),
+                  ("p", f"On host {word} the intruder used lateral movement, and more lateral movement. {FILLER}")]
+                 for word in words]
+        found = entries(build(pages, [str(number) for number in range(1, 15)], **options))
+        return [ref.label for ref in found["lateral movement"].refs]
+
+    def test_each_detail_level_cites_its_own_number_of_pages(self):
+        self.assertEqual(len(self.cited(detail="compact")), 6)
+        self.assertEqual(len(self.cited()), 10)
+        self.assertEqual(len(self.cited(detail="full")), 14)
+
+    def test_refs_replaces_that_number(self):
+        self.assertEqual(self.cited(refs=4), ["1", "2", "3", "4"])
+        self.assertEqual(len(self.cited(refs=20)), 14)
+        self.assertEqual(len(self.cited(detail="full", refs=3)), 3)
+
+    def test_refs_also_applies_when_a_page_budget_builds_every_level(self):
+        self.assertEqual(len(self.cited(budget=1)), 10)
+        self.assertEqual(len(self.cited(budget=1, refs=3)), 3)

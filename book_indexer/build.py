@@ -23,6 +23,7 @@ CMDLET = re.compile(r"([A-Z][a-z]+(?:From|To)?)-([A-Za-z][A-Za-z0-9]{7,})")
 class BuildOptions:
     detail: str = "standard"
     budget: int = 0  # Fit the printed index into this many pages: build every tier and rank the headings.
+    refs: int = 0  # Most pages a heading cites; 0 takes the number its detail level uses.
     clean: bool = True
     ocr: object = None
     cache: object = None
@@ -312,8 +313,8 @@ def build_index(paths, options=None):
         # Every tier is kept, each heading tagged with the weakest detail level that still keeps it. The page
         # budget then cuts from the weak end. Pages per heading follow the middle level.
         ranked = harvest.select_tiers()
-        entries = make_entries([term for term, _ in ranked], labels, LEVELS["standard"]["cap"],
+        entries = make_entries([term for term, _ in ranked], labels, options.refs or LEVELS["standard"]["cap"],
                                {term.key: tier for term, tier in ranked})
         return Index(infos, entries, "budget")
-    entries = make_entries(harvest.select(), labels, LEVELS[options.detail]["cap"])
+    entries = make_entries(harvest.select(), labels, options.refs or LEVELS[options.detail]["cap"])
     return Index(infos, entries, options.detail)
