@@ -9,7 +9,8 @@ from zipfile import ZipFile
 
 import pymupdf
 
-from book_indexer.build import BookInfo, Entry, Index, Ref, section, sort_key
+from book_indexer.build import BookInfo, Entry, Index, Ref
+from book_indexer.ordering import section, sort_key
 from book_indexer.render import page_runs, reference_text, rows, write_all, write_text
 
 

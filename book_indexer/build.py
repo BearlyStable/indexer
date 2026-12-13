@@ -9,8 +9,9 @@ import sqlite3
 from .extract import LockedPDF, read_book
 from .labels import ROMAN, Label, resolve
 from .layout import Unit, content_lines, is_listing, page_title, units
+from .ordering import section, sort_key
 from .terms import (E_AI, E_BOLD, E_CODE, E_COMMAND, E_DEFINED, E_EXACT, E_HEAD, E_ITALIC, E_ITEM, E_PAGE, E_TITLE,
-                    E_USER, Harvest, LEVELS, phrase_key)
+                    E_USER, Harvest, LEVELS, PageEvidence, phrase_key)
 
 PRIMARY = E_TITLE | E_PAGE | E_DEFINED | E_BOLD | E_AI
 
@@ -76,17 +77,6 @@ class Index:
         return sum(len(entry.refs) for entry in self.entries)
 
 
-def sort_key(term):
-    """Alphabetical order as a reader scans it: '.gitignore' under G, '--force' under F."""
-    stripped = re.sub(r"^[^\w]+", "", term).casefold()
-    return (stripped or term.casefold()), term
-
-
-def section(term):
-    first = sort_key(term)[0][:1].upper()
-    return first if first.isascii() and first.isalpha() else "#"
-
-
 def numbering_from(first, pages):
     labels = {}
     for page in pages:
@@ -103,10 +93,11 @@ def choose_pages(term, cap):
     if term.kind == "code":
         # "make" and "find" are also plain words. Cite the pages that type them, not the ones that say them.
         typed = E_CODE | E_COMMAND | E_HEAD | E_BOLD | E_DEFINED | E_AI
-        pages = {page: record for page, record in pages.items() if record[1] & typed} or pages
+        pages = {page: record for page, record in pages.items() if record.bits & typed} or pages
     for book, page in pages:
         firsts[book] = min(firsts.get(book, page), page)
-    for (book, page), (count, bits, _) in pages.items():
+    for (book, page), record in pages.items():
+        count, bits = record.count, record.bits
         score = .6 * min(count, 6)
         if bits & E_PAGE:
             score += 7
@@ -180,9 +171,9 @@ def make_entries(terms, labels, cap):
         long_term = by_key.get(phrase_key(term.expansion))
         if long_term is not None and long_term is not term:
             for page, record in long_term.pages.items():
-                mine = term.pages.setdefault(page, [0, 0, 0])
-                mine[0] += record[0]
-                mine[1] |= record[1]
+                mine = term.pages.setdefault(page, PageEvidence())
+                mine.count += record.count
+                mine.bits |= record.bits
             paired.add(long_term.key)
         pages = choose_pages(term, cap)
         add(f"{name} ({term.expansion})", term, "acronym", pages)
@@ -193,10 +184,8 @@ def make_entries(terms, labels, cap):
     return sorted(entries.values(), key=lambda entry: (section(entry.term) != "#", sort_key(entry.term)))
 
 
-def build_index(paths, options=None):
-    """Read the books in the given order and return their combined Index."""
-    options = options or BuildOptions()
-    say = options.progress or (lambda message: None)
+def read_books(paths, options, say):
+    """Read each file in order. Returns [(book, info)] for the readable ones and every BookInfo."""
     books, infos = [], []
     for number, path in enumerate(paths, 1):
         path = Path(path)
@@ -224,7 +213,14 @@ def build_index(paths, options=None):
         if not options.ocr and blank > max(3, len(book.pages) // 10):
             info.notes.append(f"{blank} pages have no selectable text; if they are scans, add --ocr")
         books.append((book, info))
+    return books, infos
 
+
+def harvest_pages(books, options):
+    """Number the pages, skip the ones that are not content, and feed the rest to a Harvest.
+
+    Returns (harvest, labels, page_texts): labels maps book number to its page labels.
+    """
     vocabulary = set()
     for book, _ in books:
         for page in book.pages:
@@ -265,6 +261,15 @@ def build_index(paths, options=None):
                 harvest.add_page((book.number, page.number), page_units, lines, front)
                 page_texts.append(((book.number, page.number), text))
                 info.indexed += 1
+    return harvest, labels, page_texts
+
+
+def build_index(paths, options=None):
+    """Read the books in the given order and return their combined Index."""
+    options = options or BuildOptions()
+    say = options.progress or (lambda message: None)
+    books, infos = read_books(paths, options, say)
+    harvest, labels, page_texts = harvest_pages(books, options)
 
     if options.suggest:
         for done, (page_id, text) in enumerate(page_texts, 1):

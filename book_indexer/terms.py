@@ -80,11 +80,36 @@ class Text:
 
 
 @dataclass
+class PageEvidence:
+    """What one term has on one page."""
+    count: int = 0  # Occurrences.
+    bits: int = 0  # Evidence bits.
+    alone: int = 0  # Occurrences not inside a longer term.
+
+
+@dataclass
+class Gathered:
+    """Whole-collection counts from the first pass, read by keep()."""
+    vocabulary: set  # Lower-case words the book uses.
+    tf: Counter = field(default_factory=Counter)
+    evidence: dict = field(default_factory=lambda: defaultdict(int))
+    counts: dict = field(default_factory=lambda: defaultdict(Counter))  # evidence bit -> key -> occurrences
+    lower_mid: Counter = field(default_factory=Counter)
+    page_tf: dict = field(default_factory=lambda: defaultdict(Counter))  # single words: key -> page -> count
+    short_forms: dict = field(default_factory=lambda: defaultdict(Counter))
+    definitions: dict = field(default_factory=lambda: defaultdict(set))  # key -> page ids where an abbreviation defines it
+    page_counts: Counter = field(default_factory=Counter)  # key -> pages that use it
+    introduced: set = field(default_factory=set)  # Terms set in bold or italics the first time the text uses them.
+    inflected: Counter = field(default_factory=Counter)  # Phrases whose last word carried an ending, as verbs do.
+    families: Counter = field(default_factory=Counter)
+
+
+@dataclass
 class Term:
     key: str
     tf: int = 0
     bits: int = 0
-    pages: dict = field(default_factory=dict)  # page id -> [occurrences, evidence bits, occurrences not inside a longer term]
+    pages: dict = field(default_factory=dict)  # page id -> PageEvidence
     surfaces: Counter = field(default_factory=Counter)
     kind: str = "term"
     expansion: str = ""
@@ -442,22 +467,21 @@ class Harvest:
     def select(self):
         """Return the chosen terms, each with its evidence per page."""
         vocabulary, names = self.vocabulary()
-        self.vocabulary_words = vocabulary
         for _, texts, _ in self.pages:
             prepare_keys(texts, vocabulary, names)
+        gathered = self._gather_evidence(vocabulary)
+        user, ignored, suggested = self._outside_terms(vocabulary)
+        chosen, reasons = self._choose(gathered, user, ignored)
+        terms, artifacts = self._collect_pages(chosen, ignored)
+        self._add_marks(terms, gathered.definitions, suggested, user)
+        return self._finalise(terms, artifacts, gathered.short_forms, reasons)
 
-        tf = Counter()
-        evidence = defaultdict(int)
-        counts = defaultdict(Counter)  # evidence bit -> key -> occurrences
-        lower_mid = Counter()
-        page_tf = defaultdict(Counter)  # only for single words: key -> page -> count, to measure burstiness
-        short_forms = defaultdict(Counter)
-        definitions = defaultdict(set)  # key -> page ids where an abbreviation defines it
-        body_seen = Counter()
+    def _gather_evidence(self, vocabulary):
+        """First pass: count every candidate over the body pages and the evidence behind it."""
+        found = Gathered(vocabulary)
+        tf, evidence, counts, lower_mid = found.tf, found.evidence, found.counts, found.lower_mid
         last_page = {}
-        self.page_counts = Counter()  # key -> pages that use it
-        self.introduced = set()  # Terms set in bold or italics the first time the text uses them.
-        self.inflected = Counter()  # Phrases whose last word carried an ending, as verbs do.
+        body_seen = Counter()
         for page_id, texts, _ in self.pages:
             if page_id in self.front:
                 continue
@@ -466,31 +490,36 @@ class Harvest:
                     tf[key] += 1
                     if last_page.get(key) != page_id:
                         last_page[key] = page_id
-                        self.page_counts[key] += 1
+                        found.page_counts[key] += 1
                     if not text.heading and j is not None:
                         if bits & (E_BOLD | E_ITALIC) and not body_seen[key]:
-                            self.introduced.add(key)
+                            found.introduced.add(key)
                         body_seen[key] += 1
                         if j != i and text.lowers[j] != text.singular[j]:
-                            self.inflected[key] += 1
+                            found.inflected[key] += 1
                     if bits:
                         evidence[key] |= bits
                         for bit in (E_NAME, E_ACRONYM, E_CODE, E_COMMAND, E_ITALIC, E_ITEM, E_HEAD, E_BOLD, E_TITLE,
                                     E_PARTIAL):
                             if bits & bit:
                                 counts[bit][key] += 1
-                    if j == i and isinstance(i, int):
-                        page_tf[key][page_id] += 1
+                    if j == i:  # Never a command: those carry j=None.
+                        found.page_tf[key][page_id] += 1
                         if not text.flags[i] & (CAPF | STARTF) and text.plain_case:
                             lower_mid[key] += 1
                 if not text.code:
-                    for short, found in expansions_in(text):
-                        short_key, long_key = phrase_key(short), phrase_key(found, vocabulary)
+                    for short, long in expansions_in(text):
+                        short_key, long_key = phrase_key(short), phrase_key(long, vocabulary)
                         if short_key and long_key and short_key != long_key:
-                            short_forms[short_key][found] += 1
-                            definitions[short_key].add(page_id)
-                            definitions[long_key].add(page_id)
+                            found.short_forms[short_key][long] += 1
+                            found.definitions[short_key].add(page_id)
+                            found.definitions[long_key].add(page_id)
+        found.families = Counter(key.split()[0] for key, typed in counts[E_COMMAND].items()
+                                 if " " in key and typed >= 3)
+        return found
 
+    def _outside_terms(self, vocabulary):
+        """Keys of the author's word list, the ignore list and the model's suggestions."""
         user = {phrase_key(term, vocabulary): term for term in self.user_terms}
         user.pop("", None)
         ignored = {phrase_key(term, vocabulary) for term in self.ignored_terms}
@@ -501,26 +530,29 @@ class Harvest:
                 if key:
                     suggested[key].add(page_id)
                     user.setdefault(key, term)
+        return user, ignored, suggested
 
+    def _choose(self, gathered, user, ignored):
+        """Pick the candidate keys worth an entry. Returns (keys, key -> reason)."""
         total_pages = max(self.page_count - len(self.front), 1)
-        self.families = Counter(key.split()[0] for key, typed in counts[E_COMMAND].items()
-                                if " " in key and typed >= 3)
-        self.reasons = {}
+        reasons = {}
         chosen = set()
-        for key, count in tf.items():
+        for key, count in gathered.tf.items():
             if key in ignored:
                 continue
-            bits = evidence.get(key, 0)
-            if key in definitions:
+            bits = gathered.evidence.get(key, 0)
+            if key in gathered.definitions:
                 bits |= E_DEFINED
-            reason = self.keep(key, count, bits, counts, lower_mid, page_tf.get(key), total_pages)
+            reason = self.keep(key, count, bits, gathered, gathered.page_tf.get(key), total_pages)
             if reason:
                 chosen.add(key)
-                self.reasons[key] = reason
+                reasons[key] = reason
         chosen |= {key for key in user if key not in ignored}
-        chosen |= {key for key in definitions if key not in ignored and len(key.split()) <= 7}
+        chosen |= {key for key in gathered.definitions if key not in ignored and len(key.split()) <= 7}
+        return chosen, reasons
 
-        # Second pass: page-level evidence for the chosen terms, and whether each stands alone.
+    def _collect_pages(self, chosen, ignored):
+        """Second pass: page-level evidence for the chosen terms, and whether each stands alone."""
         terms = {key: Term(key) for key in chosen}
         artifacts = defaultdict(lambda: [0, 0])  # key -> pages naming it in prose, pages only listing it
         for page_id, texts, lines in self.pages:
@@ -530,14 +562,14 @@ class Harvest:
                     term = terms.get(key)
                     if term is None:
                         continue
-                    record = term.pages.setdefault(page_id, [0, 0, 0])
-                    record[0] += 1
-                    record[1] |= bits
+                    record = term.pages.setdefault(page_id, PageEvidence())
+                    record.count += 1
+                    record.bits |= bits
                     term.tf += 1
                     term.bits |= bits
                     if j is None:  # A command: i carries its spelling.
                         term.surfaces[i] += 3
-                        record[2] += 1
+                        record.alone += 1
                         continue
                     weight = 1 if (text.flags[i] & STARTF or not text.plain_case) else 3
                     surface = text.text[text.starts[i]:text.ends[j]]
@@ -548,7 +580,7 @@ class Harvest:
                 # An occurrence inside a longer chosen term belongs to that longer term.
                 for i, j, record in found:
                     if not any(a <= i and j <= b and (a, b) != (i, j) for a, b, _ in found):
-                        record[2] += 1
+                        record.alone += 1
             for (heading, kind), prose in self.page_identifiers(lines).items():
                 key = heading.casefold()
                 if key in ignored:
@@ -557,34 +589,40 @@ class Harvest:
                     artifacts[key][0 if prose else 1] += 1
                 term = terms.setdefault(key, Term(key, kind=kind))
                 term.kind = kind if term.kind == "term" else term.kind
-                record = term.pages.setdefault(page_id, [0, 0, 0])
-                record[0] += 1
-                record[1] |= E_EXACT
-                record[2] += 1
+                record = term.pages.setdefault(page_id, PageEvidence())
+                record.count += 1
+                record.bits |= E_EXACT
+                record.alone += 1
                 term.tf += 1
                 term.bits |= E_EXACT
                 term.surfaces[heading] += 3
+        return terms, artifacts
 
+    @staticmethod
+    def _add_marks(terms, definitions, suggested, user):
+        """Credit definitions, model suggestions and the author's word list to the terms they name."""
         for key, pages in definitions.items():
             if key in terms:
                 for page_id in pages:
-                    terms[key].pages.setdefault(page_id, [1, 0, 1])[1] |= E_DEFINED
+                    terms[key].pages.setdefault(page_id, PageEvidence(1, 0, 1)).bits |= E_DEFINED
                 terms[key].bits |= E_DEFINED
         for key, pages in suggested.items():
             if key in terms:
                 for page_id in pages:
-                    terms[key].pages.setdefault(page_id, [1, 0, 1])[1] |= E_AI
+                    terms[key].pages.setdefault(page_id, PageEvidence(1, 0, 1)).bits |= E_AI
                 terms[key].bits |= E_AI
         for key, spelling in user.items():
             if key in terms:
                 terms[key].bits |= E_USER if key not in suggested else 0
                 terms[key].surfaces[spelling] += 1000 if key not in suggested else 0
 
+    def _finalise(self, terms, artifacts, short_forms, reasons):
+        """Drop terms that add no way in, trim front matter, and say why each remaining term was kept."""
         result = []
         for term in terms.values():
             if not term.pages:
                 continue
-            alone = sum(record[2] for record in term.pages.values())
+            alone = sum(record.alone for record in term.pages.values())
             # A term seen only inside longer terms adds a line without adding a way in.
             if not term.bits & (STRONG | E_COMMAND) and alone < min(2, term.tf):
                 if not (term.bits & E_ACRONYM and alone):
@@ -598,7 +636,7 @@ class Harvest:
                 # A title page that happens to print the word is not where a student should turn.
                 body = {page: record for page, record in term.pages.items() if page not in self.front}
                 term.pages = body or term.pages
-            reason = self.reasons.get(term.key, "")
+            reason = reasons.get(term.key, "")
             if reason in {"command", "subcommand", "code"}:
                 term.kind = "code" if term.kind == "term" else term.kind
             if term.key in short_forms:
@@ -607,6 +645,7 @@ class Harvest:
                            else reason or ("exact identifier" if term.bits & E_EXACT else "abbreviation"))
             result.append(term)
         return result
+
 
     def page_identifiers(self, lines):
         """Map (heading, kind) to whether a line of prose, rather than a listing, names it."""
@@ -619,81 +658,94 @@ class Harvest:
             found.setdefault(item, True)
         return found
 
-    def verb_like(self, word):
+    @staticmethod
+    def verb_like(word, vocabulary):
         """True when the book also uses the word with a past-tense ending."""
-        vocabulary = self.vocabulary_words
         return (word + "ed" in vocabulary or word + "d" in vocabulary
                 or (word.endswith("y") and word[:-1] + "ied" in vocabulary))
 
-    def keep(self, key, count, bits, counts, lower_mid, pages, total_pages):
+    def keep(self, key, count, bits, gathered, pages, total_pages):
         """Name the evidence that makes this candidate a subject of the book, or return ''."""
-        level, detail = self.level, self.detail
+        level = self.level
+        counts = gathered.counts
         words = key.split()
         commands = counts[E_COMMAND][key]
         if commands:
             if len(words) > 1:
-                family = self.families[words[0]] >= 2 or commands >= 6
+                family = gathered.families[words[0]] >= 2 or commands >= 6
                 return "subcommand" if commands >= 3 and family and words[0] not in PLAIN_COMMANDS else ""
             if commands >= (3 if key in STOP else level["code"]):
                 return "command"
         if key in STOP and not bits & E_CODE:
             return ""
-        bold, italic, titles = counts[E_BOLD][key], counts[E_ITALIC][key], counts[E_TITLE][key]
-        marked = bold + italic
         if key in GENERIC_HEADINGS:
             return ""
-        if len(words) == 1 and key in PART_LABELS and not (bold >= 2 or (bold and bits & E_DEFINED)):
+        if len(words) == 1:
+            return self._keep_word(key, count, bits, gathered, pages, total_pages)
+        return self._keep_phrase(key, words, count, bits, gathered)
+
+    def _keep_word(self, key, count, bits, gathered, pages, total_pages):
+        """The single-word branch of keep()."""
+        level, detail = self.level, self.detail
+        counts, lower_mid = gathered.counts, gathered.lower_mid
+        bold, italic, titles = counts[E_BOLD][key], counts[E_ITALIC][key], counts[E_TITLE][key]
+        marked = bold + italic
+        if key in PART_LABELS and not (bold >= 2 or (bold and bits & E_DEFINED)):
             return ""  # "module" and "table" are terms only where the author teaches them as such.
-        if len(words) > 1 and (words[0] in PART_LABELS or words[0][:-1] in PART_LABELS or words[0][:4] == "line") \
+        if len(key) < 2 or key in NOT_NAMES or key in {"http", "https", "www"}:
+            return ""
+        if re.fullmatch(r"-\w", key) or HASH_LIKE.fullmatch(key):
+            return ""  # A one-letter option or a commit hash means nothing out of context.
+        code = counts[E_CODE][key]
+        if code >= (3 if key in STOP else level["code"]) and (
+                code >= .5 * count or (code >= 5 and code >= .15 * count)):
+            return "code"
+        if key in STOP:
+            return ""
+        if key in WEAK:
+            # An everyday word is a term only when the author keeps marking it as one.
+            if bold >= 2 or marked >= 3:
+                return "marked"
+            return "heading" if titles >= 2 or (titles and bits & E_DEFINED) else ""
+        acronyms = counts[E_ACRONYM][key]
+        if acronyms >= level["acronym"] and acronyms >= .5 * count:
+            if not ROMAN_NUMERAL.fullmatch(key.upper()) or bits & E_DEFINED:
+                return "acronym"
+        if bits & E_TITLE:
+            return "heading"
+        if count >= level["marked"]:
+            if bold:
+                return "marked"
+            # Italics introduce a term at its first use; later in the text they only stress a word.
+            if italic and len(key) >= 3 and (italic >= 2 or key in gathered.introduced):
+                return "marked"
+            if bits & E_DEFINED and (marked or bits & (E_HEAD | E_ITEM) or counts[E_NAME][key]):
+                return "defined"
+        names = counts[E_NAME][key]
+        if names >= level["name"] and names >= 4 * lower_mid[key]:
+            return "name"
+        if count >= level["word"] and len(key) >= 4 and not key.endswith(("ing", "ed")):
+            spread = len(pages) / total_pages if pages else 1
+            peak = max(pages.values()) if pages else 0
+            if spread > .25:
+                return ""  # On every other page: the book's subject, not something to look up.
+            if counts[E_HEAD][key] >= 2:
+                return "recurring heading word"
+            if detail == "full" and spread <= .12 and (peak >= 3 or len(key) >= 6):
+                return "concentrated word"
+            if detail == "standard" and count >= 6 and peak >= 4 and spread <= .08:
+                return "concentrated word"
+        return ""
+
+    def _keep_phrase(self, key, words, count, bits, gathered):
+        """The multi-word branch of keep()."""
+        level, detail = self.level, self.detail
+        counts = gathered.counts
+        bold, italic, titles = counts[E_BOLD][key], counts[E_ITALIC][key], counts[E_TITLE][key]
+        if (words[0] in PART_LABELS or words[0][:-1] in PART_LABELS or words[0][:4] == "line") \
                 and all(len(word) == 1 or not word.isalpha() or ROMAN_NUMERAL.fullmatch(word.upper())
                         for word in words[1:]):
             return ""  # "chapter 5", "table 17 4", "lines 18 19", "appendix b"
-        if len(words) == 1:
-            if len(key) < 2 or key in NOT_NAMES or key in {"http", "https", "www"}:
-                return ""
-            if re.fullmatch(r"-\w", key) or HASH_LIKE.fullmatch(key):
-                return ""  # A one-letter option or a commit hash means nothing out of context.
-            code = counts[E_CODE][key]
-            if code >= (3 if key in STOP else level["code"]) and (
-                    code >= .5 * count or (code >= 5 and code >= .15 * count)):
-                return "code"
-            if key in STOP:
-                return ""
-            if key in WEAK:
-                # An everyday word is a term only when the author keeps marking it as one.
-                if bold >= 2 or marked >= 3:
-                    return "marked"
-                return "heading" if titles >= 2 or (titles and bits & E_DEFINED) else ""
-            acronyms = counts[E_ACRONYM][key]
-            if acronyms >= level["acronym"] and acronyms >= .5 * count:
-                if not ROMAN_NUMERAL.fullmatch(key.upper()) or bits & E_DEFINED:
-                    return "acronym"
-            if bits & E_TITLE:
-                return "heading"
-            if count >= level["marked"]:
-                if bold:
-                    return "marked"
-                # Italics introduce a term at its first use; later in the text they only stress a word.
-                if italic and len(key) >= 3 and (italic >= 2 or key in self.introduced):
-                    return "marked"
-                if bits & E_DEFINED and (marked or bits & (E_HEAD | E_ITEM) or counts[E_NAME][key]):
-                    return "defined"
-            names = counts[E_NAME][key]
-            if names >= level["name"] and names >= 4 * lower_mid[key]:
-                return "name"
-            if count >= level["word"] and len(key) >= 4 and not key.endswith(("ing", "ed")):
-                spread = len(pages) / total_pages if pages else 1
-                peak = max(pages.values()) if pages else 0
-                if spread > .25:
-                    return ""  # On every other page: the book's subject, not something to look up.
-                if counts[E_HEAD][key] >= 2:
-                    return "recurring heading word"
-                if detail == "full" and spread <= .12 and (peak >= 3 or len(key) >= 6):
-                    return "concentrated word"
-                if detail == "standard" and count >= 6 and peak >= 4 and spread <= .08:
-                    return "concentrated word"
-            return ""
-
         inner = words[1:-1]
         joined = [word for word in inner if word in CONNECTORS]
         simple = all(word == "of" or (word in ARTICLES and inner[index - 1] == "of")
@@ -730,11 +782,11 @@ class Harvest:
             return "code"
         if not simple or len(words[-1]) == 1 or len(set(content)) < len(content):
             return ""
-        if self.inflected[key] >= count and self.verb_like(words[-1]):
+        if gathered.inflected[key] >= count and self.verb_like(words[-1], gathered.vocabulary):
             return ""  # "loop traverses", "function modifies"
         needed = level["phrase"] * (2 if joined else 1) - (1 if bits & E_HEAD and level["phrase"] > 2 else 0)
         if count < needed:
             return ""
         # A subject is discussed somewhere: a page returns to it. A turn of phrase is used once per page.
-        dwelt = count >= level["dwell"] * self.page_counts[key] or bits & E_HEAD
+        dwelt = count >= level["dwell"] * gathered.page_counts[key] or bits & E_HEAD
         return "recurring phrase" if dwelt else ""

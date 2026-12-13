@@ -12,6 +12,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 import pymupdf
 
 from .files import atomic_write
+from .ordering import section
 
 FORMATS = ("pdf", "docx", "txt", "html", "csv", "json")
 PAPER = {"a4": (11906, 16838), "letter": (12240, 15840)}  # Word measures in twentieths of a point.
@@ -66,13 +67,17 @@ def reference_parts(entry, single):
     return parts
 
 
+def marked(entry, single, escaper=escape):
+    """The references as markup, with the bold runs in <b>."""
+    return "".join(f"<b>{escaper(text)}</b>" if bold else escaper(text) for text, bold in reference_parts(entry, single))
+
+
 def reference_text(entry, single):
     return "".join(text for text, _ in reference_parts(entry, single))
 
 
 def sections(index):
     """Yield (letter, entries) in index order."""
-    from .build import section
     letter, group = None, []
     for entry in index.entries:
         current = section(entry.term)
@@ -252,8 +257,7 @@ def write_html(stream, index, title):
     for position, (letter, entries) in enumerate(groups):
         out(f'<section id="s{position}"><h2>{escape(letter)}</h2><div class="entries">\n')
         for entry, shown, nested in entries:
-            refs = "".join(f"<b>{escape(text)}</b>" if bold else escape(text)
-                           for text, bold in reference_parts(entry, single))
+            refs = marked(entry, single)
             out(f'<p class="e{" sub" if nested else ""}" data-k="{escape(entry.term.casefold(), quote=True)}" '
                 f'title="{escape(entry.term)}: {escape(entry.why)}"><b class="t">{escape(shown)}</b> '
                 f"<span>{refs}</span></p>\n")
@@ -281,8 +285,7 @@ def write_pdf(path, index, title, *, paper="a4", columns=2, font_size=9.0):
     for letter, entries in rows(index):
         html.append(f"<h2>{escape(letter)}</h2>")
         for entry, shown, nested in entries:
-            refs = "".join(f"<b>{breakable(text)}</b>" if bold else breakable(text)
-                           for text, bold in reference_parts(entry, single))
+            refs = marked(entry, single, breakable)
             html.append(f'<p id="e{len(terms)}"{" class=\"s\"" if nested else ""}>'
                         f'<span class="t">{breakable(shown)}</span> {refs}</p>')
             terms.append(entry.term)
@@ -424,33 +427,34 @@ def write_docx(path, index, title, *, paper="a4", columns=2, font_size=9.0):
 
 # -- everything ---------------------------------------------------------------------------------
 
+def write_pdf_atomically(path, index, title, **layout):
+    temporary = path.with_name(".index.pdf.part")
+    try:
+        write_pdf(temporary, index, title, **layout)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def write_all(directory, index, title="Index", *, formats=FORMATS, paper="a4", columns=2, font_size=9.0,
               messages=()):
     """Write the chosen formats and a report into directory. Returns the paths written."""
     directory.mkdir(parents=True, exist_ok=True)
     written = []
+    writers = {
+        "pdf": lambda path: write_pdf_atomically(path, index, title, paper=paper, columns=columns,
+                                                 font_size=font_size),
+        "docx": lambda path: write_docx(path, index, title, paper=paper, columns=columns, font_size=font_size),
+        "txt": lambda path: atomic_write(path, lambda stream: write_text(stream, index)),
+        "html": lambda path: atomic_write(path, lambda stream: write_html(stream, index, title)),
+        "csv": lambda path: atomic_write(path, lambda stream: write_csv(stream, index)),
+        "json": lambda path: atomic_write(path, lambda stream: write_json(stream, index, title)),
+    }
     for kind in FORMATS:
-        if kind not in formats:
-            continue
-        path = directory / f"index.{kind}"
-        if kind == "pdf":
-            temporary = directory / ".index.pdf.part"
-            try:
-                write_pdf(temporary, index, title, paper=paper, columns=columns, font_size=font_size)
-                temporary.replace(path)
-            finally:
-                temporary.unlink(missing_ok=True)
-        elif kind == "docx":
-            write_docx(path, index, title, paper=paper, columns=columns, font_size=font_size)
-        elif kind == "txt":
-            atomic_write(path, lambda stream: write_text(stream, index))
-        elif kind == "html":
-            atomic_write(path, lambda stream: write_html(stream, index, title))
-        elif kind == "csv":
-            atomic_write(path, lambda stream: write_csv(stream, index))
-        else:
-            atomic_write(path, lambda stream: write_json(stream, index, title))
-        written.append(path)
+        if kind in formats:
+            path = directory / f"index.{kind}"
+            writers[kind](path)
+            written.append(path)
     report = directory / "report.txt"
     atomic_write(report, lambda stream: write_report(stream, index, written, messages))
     return [*written, report]
