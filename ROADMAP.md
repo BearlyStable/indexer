@@ -13,6 +13,7 @@ Version 0.2 does one thing: `book-index` turns PDF books into a printable back-o
 - **CI** passes on Linux, Windows and macOS with Python 3.11 and 3.13, including the OCR tests against a real Tesseract.
 - **Page numbering** was checked on about 4,000 pages of slide-style books with notes (three sets, 24 volumes): every volume was numbered, with one consistent offset per volume and no fallback to PDF positions.
 - **Output is reproducible.** The same books give the same index and the same scores on every run.
+- **Contents and index pages** are told apart from command output: a dotted leader only counts when a page label follows it, and the page numbers must differ from line to line. Eight real pages in two sets had been dropped before; none are now, and the three public books skip the same pages as before.
 - **Model suggestions** (`--ai claude`) raised the score on Think Python from 60 to 71 percent. One book only, and a model may know it, so this is an upper bound.
 
 ## Not yet verified
@@ -20,14 +21,9 @@ Version 0.2 does one thing: `book-index` turns PDF books into a printable back-o
 - **Scoring on slide-style books.** They have no index of their own, so only the page numbering and the noise were checked, not recall.
 - **ChatGPT plan sign-in.** `--ai chatgpt:MODEL` is carried over and has never been tested against the live service.
 
-## Known defects
-
-- **Real pages dropped as listings.** `is_listing` in `layout.py` takes a page for a table of contents or index when most of its lines end in rising numbers. Pages of command output (hash-cracker progress, `ipconfig`) look the same, so a few real pages per few thousand are left out of the index. Found on 8 pages in 2 sets.
-
 ## Worth doing next
 
-1. Fix the listing check so command-output pages are indexed.
-2. Recover ordinary words used as subjects (`testing`, `indentation`). They are most of the remaining misses and carry no typographic mark. Simple statistics (frequency, spread, page titles) do not separate them from noise: the best rules reached 6 to 10 percent precision, no better than `--detail full`. Model suggestions do help. A local embedding model is untested.
-3. Merge near-duplicates such as `acquire data` and `acquiring data`.
-4. Cross-references: `SAM, see Security Account Manager`.
-5. Sub-entries chosen by meaning. Today the printed formats only group headings that share their first words.
+1. Recover ordinary words used as subjects (`testing`, `indentation`). They are most of the remaining misses and carry no typographic mark. Simple statistics (frequency, spread, page titles) do not separate them from noise: the best rules reached 6 to 10 percent precision, no better than `--detail full`. Model suggestions do help. A local embedding model is untested.
+2. Merge near-duplicates such as `acquire data` and `acquiring data`.
+3. Cross-references: `SAM, see Security Account Manager`.
+4. Sub-entries chosen by meaning. Today the printed formats only group headings that share their first words.

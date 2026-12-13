@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Locked PDFs are unlocked before their pages are counted. Books with encrypted object streams were reported as "not a PDF with pages" even with the right password.
+- Command output is no longer taken for a table of contents: hash-cracker status, `ipconfig` and log lines with a repeated final number keep their pages in the index.
+- Email addresses and random-looking keys (API tokens, base32 secrets) are left out of the index unless they are in your `--terms` file.
+- The output is reproducible: the same books give the same index on every run.
+
 ## 0.2.0
 
 A redesign around one job: a printable back-of-book index built from PDF books.

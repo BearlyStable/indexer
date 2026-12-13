@@ -12,7 +12,9 @@ WATERMARK = re.compile(
     re.I,
 )
 BULLET = re.compile(r"^\s*(?:[•▪◦●○■□▸►▶➢➤✓✔·∙‣⁃*]|[-–—](?=\s)|\(?(?:\d{1,2}|[a-zA-Z])[.)](?=\s))\s*")
-LEADERS = re.compile(r"(?:\.\s?){4,}|…{2,}|_{5,}")
+# Dots, ellipses or underscores that run straight into a short page label at the end of the line:
+# "Chapter 3 ........ 41". "Status.....: Cracked" and "IPv4 Address . . . : 10.0.0.1" put a colon and a value there.
+LEADERS = re.compile(r"(?:(?:\.\s?){4,}|…{2,}|_{5,})\s*[\w.-]{1,8}\s*$")
 PROMPT = re.compile(
     r"^\s*(?:(?:PS\s)?[A-Za-z]:\\[^>\n]{0,60}>|PS\s?>|\[[^\]\n]{1,60}\][$#]|[\w.-]+@[\w.-]+[:\s][^$#\n]{0,60}[$#]"
     r"|(?:msf\d?|meterpreter|mysql|sqlite|ftp|sftp|smb:\s?\\?|gdb|pwndbg|irb|nc|mimikatz\s?#?)[^>\n]{0,30}>"
@@ -83,7 +85,9 @@ def is_listing(lines):
         return True
     numbers = [int(match[1]) for text in texts if (match := re.search(r"(?:^|[\s,.])(\d{1,4})\W*$", text))]
     titled = any(text.casefold() in {"contents", "table of contents", "index", "brief contents"} for text in texts[:4])
-    if len(numbers) >= (.35 if titled else .6) * len(texts) and len(numbers) >= 8:
+    # Page numbers differ from line to line. A column of equal numbers is a log or a table of values.
+    if len(numbers) >= (.35 if titled else .6) * len(texts) and len(numbers) >= 8 \
+            and len(set(numbers)) >= .4 * len(numbers):
         rising = sum(later >= earlier for earlier, later in zip(numbers, numbers[1:]))
         commas = sum(bool(re.search(r",\s*\d{1,4}\W*$", text)) for text in texts)
         return rising >= .7 * (len(numbers) - 1) or commas >= .4 * len(texts)
