@@ -15,6 +15,17 @@ from .terms import (E_AI, E_BOLD, E_CODE, E_COMMAND, E_DEFINED, E_EXACT, E_HEAD,
 
 PRIMARY = E_TITLE | E_PAGE | E_DEFINED | E_BOLD | E_AI
 
+# PowerShell approved verbs. A cmdlet such as Invoke-AADIntReconAsOutsider is also asked for by its bare name.
+CMDLET_VERBS = frozenset("""
+Add Approve Assert Backup Block Build Checkpoint Clear Close Compare Complete Compress Confirm Connect Convert
+ConvertFrom ConvertTo Copy Debug Deny Deploy Disable Disconnect Dismount Edit Enable Enter Exit Expand Export Find
+Format Get Grant Group Hide Import Initialize Install Invoke Join Limit Lock Measure Merge Mount Move New Open
+Optimize Out Ping Pop Protect Publish Push Read Receive Redo Register Remove Rename Repair Request Reset Resize
+Resolve Restart Restore Resume Revoke Save Search Select Send Set Show Skip Split Start Step Stop Submit Suspend
+Switch Sync Test Trace Unblock Undo Uninstall Unlock Unprotect Unpublish Unregister Update Use Wait Watch Write
+""".split())
+CMDLET = re.compile(r"([A-Z][a-z]+(?:From|To)?)-([A-Za-z][A-Za-z0-9]{7,})")
+
 
 @dataclass
 class BuildOptions:
@@ -134,6 +145,14 @@ def choose_pages(term, cap):
     return sorted((book, page, (book, page) in primary) for _, book, page, _, _ in scored)
 
 
+def bare_cmdlet(heading):
+    """The name after the verb of a cmdlet heading, when it is a distinctive CamelCase name; else ''."""
+    match = CMDLET.fullmatch(heading)
+    if match and match[1] in CMDLET_VERBS and re.search(r"[a-z0-9][A-Z]|[A-Z]{2,}[a-z]", match[2]):
+        return match[2]
+    return ""
+
+
 def display(term):
     """The spelling readers will look for: the book's own most common form."""
     if not term.surfaces:
@@ -180,7 +199,9 @@ def make_entries(terms, labels, cap):
         add(f"{term.expansion} ({name})", term, "acronym", pages)
     for term in terms:
         if not term.expansion and term.key not in paired:
-            add(display(term), term, term.kind, choose_pages(term, cap))
+            heading, pages = display(term), choose_pages(term, cap)
+            add(heading, term, term.kind, pages)
+            add(bare_cmdlet(heading), term, term.kind, pages)
     return sorted(entries.values(), key=lambda entry: (section(entry.term) != "#", sort_key(entry.term)))
 
 

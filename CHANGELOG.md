@@ -4,6 +4,7 @@
 
 - Locked PDFs are unlocked before their pages are counted. Books with encrypted object streams were reported as "not a PDF with pages" even with the right password.
 - Command output is no longer taken for a table of contents: hash-cracker status, `ipconfig` and log lines with a repeated final number keep their pages in the index.
+- PowerShell cmdlets are also listed under the name after the verb: `Invoke-AADIntReconAsOutsider` can be found under `AADIntReconAsOutsider`, the way a question or a script may spell it. Only distinctive CamelCase names get the second entry (`ChildItem`, `SecureString`), not `Process` or `Content`.
 - Email addresses and random-looking keys (API tokens, base32 secrets) are left out of the index unless they are in your `--terms` file.
 - The output is reproducible: the same books give the same index on every run.
 
