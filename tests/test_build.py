@@ -120,3 +120,29 @@ class OptionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IdentifierTests(unittest.TestCase):
+    """A name built from several joined words is a lookup target even when it is used once, in prose or in code."""
+
+    @staticmethod
+    def entries_at(detail):
+        pages = [[("h1", "Registry Notes")]] + [[("h2", f"Topic {n}"), ("p", FILLER)] for n in range(1, 6)]
+        pages[2].append(("code", 'Set-ItemProperty -Name "DisableRestrictedAdmin" -Value 0'))
+        pages[4].append(("code", 'reg add HKLM -v DisableRestrictedAdmin /d 0'))
+        pages[3].append(("p", "Call getUserName to read the account. PowerShell runs it. " + FILLER))
+        return entries(build(pages, [None] + [str(n) for n in range(1, 6)], detail=detail))
+
+    def test_identifiers_are_headings_from_the_first_use_at_standard_and_full(self):
+        for detail in ("standard", "full"):
+            found = self.entries_at(detail)
+            with self.subTest(detail=detail):
+                self.assertEqual([ref.label for ref in found["disablerestrictedadmin"].refs], ["2", "4"])
+                self.assertEqual([ref.label for ref in found["getusername"].refs], ["3"])
+                if "powershell" in found:  # Two words: an ordinary name, so never kept for being an identifier.
+                    self.assertNotEqual(found["powershell"].why, "identifier")
+
+    def test_compact_asks_for_a_second_use(self):
+        found = self.entries_at("compact")
+        self.assertIn("disablerestrictedadmin", found)
+        self.assertNotIn("getusername", found)

@@ -49,16 +49,17 @@ ADVERB_EXCEPTIONS = frozenset("anomaly assembly family supply reply apply multip
 STOPF, NUMF, CAPF, UPF, MIXF, BOLDF, ITALF, MONOF, STARTF, WEAKF, CONNF = (1 << bit for bit in range(11))
 # Evidence. Each bit records one reason to believe an occurrence names a subject.
 (E_HEAD, E_TITLE, E_PAGE, E_BOLD, E_ITALIC, E_DEFINED, E_ITEM, E_NAME, E_ACRONYM, E_CODE, E_COMMAND,
- E_EXACT, E_USER, E_AI, E_PARTIAL) = (1 << bit for bit in range(15))  # E_PARTIAL: a slice of a longer name.
-STRONG = E_TITLE | E_BOLD | E_ITALIC | E_DEFINED | E_EXACT | E_USER | E_AI
+ E_EXACT, E_USER, E_AI, E_PARTIAL, E_IDENT) = (1 << bit for bit in range(16))  # E_PARTIAL: a slice of a longer name.
+STRONG = E_TITLE | E_BOLD | E_ITALIC | E_DEFINED | E_EXACT | E_USER | E_AI | E_IDENT
 
 LEVELS = {
     # phrase/word: occurrences needed with no other evidence. cap: pages cited for a frequent term.
     # marked: uses needed by a term the author set in bold or italics.
+    # ident: uses needed by a name built from several joined words, such as DisableRestrictedAdmin.
     # dwell: uses per page that mentions it, for a phrase with nothing but repetition in its favour.
-    "compact": dict(phrase=5, word=8, name=3, acronym=3, code=3, cap=6, marked=2, item=3, dwell=1.5),
-    "standard": dict(phrase=3, word=5, name=2, acronym=2, code=2, cap=10, marked=2, item=2, dwell=1.25),
-    "full": dict(phrase=2, word=3, name=1, acronym=1, code=1, cap=16, marked=1, item=1, dwell=1),
+    "compact": dict(phrase=5, word=8, name=3, acronym=3, code=3, ident=2, cap=6, marked=2, item=3, dwell=1.5),
+    "standard": dict(phrase=3, word=5, name=2, acronym=2, code=2, ident=1, cap=10, marked=2, item=2, dwell=1.25),
+    "full": dict(phrase=2, word=3, name=1, acronym=1, code=1, ident=1, cap=16, marked=1, item=1, dwell=1),
 }
 
 
@@ -117,6 +118,26 @@ class Term:
     kind: str = "term"
     expansion: str = ""
     reason: str = ""  # The evidence that earned the heading, in words.
+
+
+WORD_PARTS = re.compile(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]+|[a-z0-9]+")
+VOWEL = re.compile(r"[AEIOUYaeiouy]")
+
+
+def is_identifier(surface):
+    """True for a name made of three or more joined words, like DisableRestrictedAdmin or getUserName.
+
+    Nobody writes such a name by accident, so even one use is something a reader may look up. Every part must
+    look like a word (three letters with a vowel, or a short acronym such as TLS), which keeps out the random
+    strings of keys and tokens, whose parts are one or two letters long.
+    """
+    if not (8 <= len(surface) <= 40 and surface.isascii() and surface.isalnum() and surface[0].isalpha()
+            and re.search(r"[a-z][A-Z]|[A-Z]{2,}[a-z]", surface)):
+        return False
+    parts = WORD_PARTS.findall(surface)
+    words = [part for part in parts if len(part) >= 3 and (VOWEL.search(part) or part.isupper() and len(part) <= 4)]
+    return (len(words) >= 3 and sum(map(len, words)) >= .7 * len(surface)
+            and sum(character.isdigit() for character in surface) <= 3)
 
 
 def tokenize(unit, intern):
@@ -240,6 +261,9 @@ def occurrences(text):
     """Yield (key, evidence, first token, last token) for every candidate term in a unit."""
     if text.code:
         yield from command_occurrences(text)
+        for i, surface in enumerate(text.surfaces):
+            if is_identifier(surface):  # An argument, a registry value or an API name inside a command line.
+                yield text.singular[i], E_CODE | E_IDENT, i, i
         return
     flags, breaks, keys, singulars, lowers = text.flags, text.breaks, text.keys, text.singular, text.lowers
     count = len(flags)
@@ -331,6 +355,8 @@ def occurrences(text):
                         after = True
                     if before or after:
                         bits |= E_PARTIAL
+            if j == i and is_identifier(text.surfaces[i]):
+                bits |= E_IDENT
             key = singulars[i] if j == i else " ".join(keys[i:j]) + " " + singulars[j]
             yield key, bits, i, j
 
@@ -720,6 +746,8 @@ class Harvest:
         if code >= (3 if key in STOP else level["code"]) and (
                 code >= .5 * count or (code >= 5 and code >= .15 * count)):
             return "code"
+        if bits & E_IDENT and count >= level["ident"]:
+            return "identifier"
         if key in STOP:
             return ""
         if key in WEAK:
