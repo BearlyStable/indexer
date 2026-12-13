@@ -162,6 +162,26 @@ class PageBudgetTests(unittest.TestCase):
         self.assertEqual(run(self.book, "--pages", -3)[0], 2)
 
 
+    def test_letter_pages_start_every_letter_on_a_page_and_count_toward_the_limit(self):
+        def pages_of(out):
+            with pymupdf.open(out / "index.pdf") as document:
+                return len(document), [page for _, _, page in document.get_toc()]
+
+        layout = ("--formats", "pdf,csv", "--no-cache")
+        plain, split, tight = self.root / "plain", self.root / "split", self.root / "tight"
+        self.assertEqual(run(self.book, "-o", plain, "--detail", "full", *layout)[0], 0)
+        self.assertEqual(run(self.book, "-o", split, "--detail", "full", "--letter-pages", *layout)[0], 0)
+        letters = 12  # Alder to Larch.
+        self.assertLess(pages_of(plain)[0], letters)
+        self.assertEqual(pages_of(split), (letters, list(range(1, letters + 1))))
+        code, stdout, stderr = run(self.book, "-o", tight, "--pages", 6, "--letter-pages", *layout)
+        self.assertEqual(code, 0, stderr)
+        used, bookmarks = pages_of(tight)
+        self.assertLessEqual(used, 6)
+        self.assertEqual(bookmarks, list(range(1, used + 1)))
+        self.assertTrue((tight / "left-out.csv").exists())
+        self.assertIn(f"Fitted to {used} of 6 pages", stdout)
+
 class ReferenceOptionTests(unittest.TestCase):
     def setUp(self):
         self.folder = TemporaryDirectory()

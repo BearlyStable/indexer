@@ -137,6 +137,9 @@ def parser():
                         help=f"comma-separated files to write (default: {','.join(FORMATS)})")
     layout.add_argument("--paper", choices=("a4", "letter"), default="a4", help="paper size (default: a4)")
     layout.add_argument("--columns", type=int, choices=(1, 2, 3), default=2, help="columns per page (default: 2)")
+    layout.add_argument("--letter-pages", action="store_true",
+                        help="start each letter on a new page (PDF and Word; HTML when printed). With --pages the "
+                             "breaks count toward the limit")
     layout.add_argument("--font-size", type=float, default=9.0, metavar="PT", help="type size (default: 9)")
     return result
 
@@ -239,13 +242,14 @@ def main(argv=None):
         if args.pages:
             say(f"Fitting {len(index.entries)} headings into {args.pages} pages")
             index = fit_pages(index, args.pages, lambda trial: count_pages(
-                trial, args.title, paper=args.paper, columns=args.columns, font_size=args.font_size))
+                trial, args.title, paper=args.paper, columns=args.columns, font_size=args.font_size,
+                letter_pages=args.letter_pages))
             if index.pages_used > args.pages:
                 messages.append(f"The headings you listed alone take {index.pages_used} pages, over the {args.pages} "
                                 f"asked for; they are all that was kept.")
         say("Writing the index")
         written = write_all(output, index, args.title, formats=formats, paper=args.paper, columns=args.columns,
-                            font_size=args.font_size, messages=messages)
+                            font_size=args.font_size, letter_pages=args.letter_pages, messages=messages)
 
         if index.page_limit:
             print(f"Fitted to {index.pages_used} of {index.page_limit} pages: {len(index.entries)} headings kept, "

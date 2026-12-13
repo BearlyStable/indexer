@@ -69,6 +69,7 @@ Useful options (`book-index --help` lists all of them):
 | `--pdf-pages` | Cite PDF page numbers instead of printed ones |
 | `--name TEXT` | Name a book in the key instead of using its file name. Repeat in book order |
 | `--paper letter`, `--columns 3`, `--font-size 8` | Change the print layout |
+| `--letter-pages` | Start each letter on a new page (PDF and Word, and the HTML when printed). The last page of each letter is part empty, which adds roughly half a page per letter; with `--pages` the breaks count toward the limit |
 | `--ocr` | Read scanned pages with Tesseract (see below) |
 | `--ai MODEL` | Add headings suggested by a language model (see below) |
 

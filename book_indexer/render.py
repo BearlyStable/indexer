@@ -255,13 +255,16 @@ box.addEventListener('input', () => {
 """
 
 
-def write_html(stream, index, title):
+PRINT_LETTERS = "@media print { section + section { break-before: page; } }"
+
+
+def write_html(stream, index, title, letter_pages=False):
     single = len(indexed_books(index)) <= 1
     groups = list(rows(index))
     out = stream.write
     out(f'<!DOCTYPE html>\n<html lang="en"><head><meta charset="utf-8">'
         f'<meta name="viewport" content="width=device-width, initial-scale=1"><title>{escape(title)}</title>'
-        f"<style>{PAGE_STYLE}</style></head><body>\n<header><h1>{escape(title)}</h1>"
+        f"<style>{PAGE_STYLE}{PRINT_LETTERS if letter_pages else ''}</style></head><body>\n<header><h1>{escape(title)}</h1>"
         f'<input id="q" type="search" placeholder="Filter {len(index.entries)} headings" autofocus>\n<nav>')
     out("".join(f'<a href="#s{position}">{escape(letter)}</a>' for position, (letter, _) in enumerate(groups)))
     out("</nav></header>\n<main>\n")
@@ -290,15 +293,22 @@ def breakable(text):
     return escape(text)
 
 
-def pdf_story(index, title, font_size):
-    """The index as a PyMuPDF story, with the term and the letter of each numbered paragraph."""
+def pdf_stories(index, title, font_size, letter_pages=False):
+    """The index as PyMuPDF stories, each with the term and the letter of its numbered paragraphs.
+
+    One story holds everything, or with letter_pages one holds each letter, so that a letter starts a page.
+    The title and the key share the first page with the first letter.
+    """
     single = len(indexed_books(index)) <= 1
     html = [f"<h1>{escape(title)}</h1>"]
     html.extend(f'<p class="n">{escape(line)}</p>' for line in legend(index))
     if not single:
         html.extend(f'<p class="n"><b>{book.number}</b> — {escape(book.title)}</p>' for book in indexed_books(index))
-    terms, letters = [], []
+    parts, terms, letters = [], [], []
     for letter, entries in rows(index):
+        if letter_pages and terms:
+            parts.append((html, terms, letters))
+            html, terms, letters = [], [], []
         html.append(f"<h2>{escape(letter)}</h2>")
         for entry, shown, nested in entries:
             refs = marked(entry, single, breakable)
@@ -307,6 +317,7 @@ def pdf_story(index, title, font_size):
                         f'<span class="t">{breakable(shown)}</span> {refs}</p>')
             terms.append(entry.term)
             letters.append(letter)
+    parts.append((html, terms, letters))
     css = f"""
         body {{ font-family: sans-serif; font-size: {font_size}pt; line-height: 1.14; margin: 0; }}
         p {{ margin: 0 0 1.3pt; padding-left: 7pt; text-indent: -7pt; }}
@@ -316,7 +327,7 @@ def pdf_story(index, title, font_size):
         h1 {{ font-size: {font_size + 7}pt; margin: 0 0 4pt; }}
         h2 {{ font-size: {font_size + 3}pt; margin: 6pt 0 2pt; page-break-after: avoid; }}
     """
-    return pymupdf.Story("".join(html), user_css=css), terms, letters
+    return [(pymupdf.Story("".join(html), user_css=css), terms, letters) for html, terms, letters in parts]
 
 
 def pdf_boxes(paper, columns):
@@ -328,47 +339,48 @@ def pdf_boxes(paper, columns):
                                 sheet.height - top) for position in range(columns)], left
 
 
-def count_pages(index, title, *, paper="a4", columns=2, font_size=9.0):
+def count_pages(index, title, *, paper="a4", columns=2, font_size=9.0, letter_pages=False):
     """How many pages write_pdf would print, found by laying the index out without drawing it."""
-    story, _, _ = pdf_story(index, title, font_size)
     _, boxes, _ = pdf_boxes(paper, columns)
-    pages, more = 0, True
-    while more:
-        pages += 1
-        for box in boxes:
-            more, _ = story.place(box)
-            story.draw(None)
-            if not more:
-                break
+    pages = 0
+    for story, _, _ in pdf_stories(index, title, font_size, letter_pages):
+        more = True
+        while more:
+            pages += 1
+            for box in boxes:
+                more, _ = story.place(box)
+                story.draw(None)
+                if not more:
+                    break
     return pages
 
 
-def write_pdf(path, index, title, *, paper="a4", columns=2, font_size=9.0):
+def write_pdf(path, index, title, *, paper="a4", columns=2, font_size=9.0, letter_pages=False):
     """Lay the index out in columns, with the first and last heading in each page's running head."""
-    story, terms, letters = pdf_story(index, title, font_size)
     sheet, boxes, left = pdf_boxes(paper, columns)
     heads, bookmarks = [], {}
     buffer = BytesIO()
     writer = pymupdf.DocumentWriter(buffer)
-    more = True
-    while more:
-        device = writer.begin_page(sheet)
-        seen = []
+    for story, terms, letters in pdf_stories(index, title, font_size, letter_pages):
+        more = True
+        while more:
+            device = writer.begin_page(sheet)
+            seen = []
 
-        def record(position):
-            if position.id and position.id.startswith("e"):
-                number = int(position.id[1:])
-                seen.append(number)
-                bookmarks.setdefault(letters[number], len(heads) + 1)
+            def record(position):
+                if position.id and position.id.startswith("e"):
+                    number = int(position.id[1:])
+                    seen.append(number)
+                    bookmarks.setdefault(letters[number], len(heads) + 1)
 
-        for box in boxes:
-            more, _ = story.place(box)
-            story.element_positions(record)
-            story.draw(device)
-            if not more:
-                break
-        writer.end_page()
-        heads.append((terms[min(seen)], terms[max(seen)]) if seen else None)
+            for box in boxes:
+                more, _ = story.place(box)
+                story.element_positions(record)
+                story.draw(device)
+                if not more:
+                    break
+            writer.end_page()
+            heads.append((terms[min(seen)], terms[max(seen)]) if seen else None)
     writer.close()
 
     with pymupdf.open(stream=buffer.getvalue(), filetype="pdf") as document:
@@ -393,12 +405,14 @@ def element(parent, tag, **attributes):
     return ET.SubElement(parent, f"{{{W}}}{tag}", {f"{{{W}}}{key}": str(value) for key, value in attributes.items()})
 
 
-def paragraph(parent, runs, size=18, *, keep_next=False, after=20, hanging=0, left=0):
+def paragraph(parent, runs, size=18, *, keep_next=False, page_break=False, after=20, hanging=0, left=0):
     """Add a paragraph. runs is a string or [(text, bold), ...]; size is in half-points."""
     node = element(parent, "p")
     properties = element(node, "pPr")
     if keep_next:
         element(properties, "keepNext")
+    if page_break:
+        element(properties, "pageBreakBefore")
     element(properties, "spacing", after=after)
     if hanging or left:
         element(properties, "ind", left=left + hanging, hanging=hanging)
@@ -414,7 +428,7 @@ def paragraph(parent, runs, size=18, *, keep_next=False, after=20, hanging=0, le
     return node
 
 
-def write_docx(path, index, title, *, paper="a4", columns=2, font_size=9.0):
+def write_docx(path, index, title, *, paper="a4", columns=2, font_size=9.0, letter_pages=False):
     single = len(indexed_books(index)) <= 1
     size = round(font_size * 2)
     document = ET.Element(f"{{{W}}}document")
@@ -425,8 +439,9 @@ def write_docx(path, index, title, *, paper="a4", columns=2, font_size=9.0):
     if not single:
         for book in indexed_books(index):
             paragraph(body, [(str(book.number), True), (f" — {book.title}", False)], size)
-    for letter, entries in rows(index):
-        paragraph(body, [(letter, True)], size + 6, keep_next=True, after=40)
+    for position, (letter, entries) in enumerate(rows(index)):
+        paragraph(body, [(letter, True)], size + 6, keep_next=True, page_break=letter_pages and position > 0,
+                  after=40)
         for entry, shown, nested in entries:
             paragraph(body, [(shown + "  ", True), *reference_parts(entry, single)], size, hanging=140,
                       left=280 if nested else 0)
@@ -479,16 +494,17 @@ def write_pdf_atomically(path, index, title, **layout):
 
 
 def write_all(directory, index, title="Index", *, formats=FORMATS, paper="a4", columns=2, font_size=9.0,
-              messages=()):
+              letter_pages=False, messages=()):
     """Write the chosen formats and a report into directory. Returns the paths written."""
     directory.mkdir(parents=True, exist_ok=True)
     written = []
     writers = {
         "pdf": lambda path: write_pdf_atomically(path, index, title, paper=paper, columns=columns,
-                                                 font_size=font_size),
-        "docx": lambda path: write_docx(path, index, title, paper=paper, columns=columns, font_size=font_size),
+                                                 font_size=font_size, letter_pages=letter_pages),
+        "docx": lambda path: write_docx(path, index, title, paper=paper, columns=columns, font_size=font_size,
+                                        letter_pages=letter_pages),
         "txt": lambda path: atomic_write(path, lambda stream: write_text(stream, index)),
-        "html": lambda path: atomic_write(path, lambda stream: write_html(stream, index, title)),
+        "html": lambda path: atomic_write(path, lambda stream: write_html(stream, index, title, letter_pages)),
         "csv": lambda path: atomic_write(path, lambda stream: write_csv(stream, index)),
         "json": lambda path: atomic_write(path, lambda stream: write_json(stream, index, title)),
     }

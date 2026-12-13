@@ -88,6 +88,46 @@ class PageCountTests(unittest.TestCase):
             self.assertNotIn("left-out.csv", [path.name for path in written])
 
 
+class LetterPageTests(unittest.TestCase):
+    def test_each_letter_starts_a_page_and_the_dry_run_counts_it(self):
+        shown = sample()
+        letters = [letter for letter, _ in rows(shown)]
+        self.assertGreater(len(letters), 2)
+        with TemporaryDirectory() as root:
+            path = Path(root) / "x.pdf"
+            self.assertEqual(write_pdf(path, shown, "T"), 1)
+            self.assertEqual(write_pdf(path, shown, "T", letter_pages=True), len(letters))
+            with pymupdf.open(path) as document:
+                self.assertEqual(document.get_toc(), [[1, letter, number] for number, letter in enumerate(letters, 1)])
+        self.assertEqual(count_pages(shown, "T"), 1)
+        self.assertEqual(count_pages(shown, "T", letter_pages=True), len(letters))
+
+    def test_the_dry_run_matches_the_pdf_when_letters_run_over_a_page(self):
+        entries = sorted((Entry(f"{chr(97 + number % 26)}term number {number:04}", "term", refs(1, number % 50 + 1),
+                                "heading") for number in range(900)), key=lambda entry: sort_key(entry.term))
+        shown = Index(sample().books, entries)
+        with TemporaryDirectory() as root:
+            for columns, size in ((2, 9.0), (1, 12.0)):
+                with self.subTest(columns=columns, size=size):
+                    counted = count_pages(shown, "T", columns=columns, font_size=size, letter_pages=True)
+                    written = write_pdf(Path(root) / "x.pdf", shown, "T", columns=columns, font_size=size,
+                                        letter_pages=True)
+                    self.assertEqual(counted, written)
+                    self.assertGreater(counted, count_pages(shown, "T", columns=columns, font_size=size))
+
+    def test_word_and_html_break_before_every_letter_but_the_first(self):
+        shown = sample()
+        letters = len(list(rows(shown)))
+        with TemporaryDirectory() as root:
+            for flag in (False, True):
+                write_all(Path(root) / str(flag), shown, formats=["docx", "html"], letter_pages=flag)
+                with ZipFile(Path(root) / str(flag) / "index.docx") as archive:
+                    document = archive.read("word/document.xml").decode("utf-8")
+                page = (Path(root) / str(flag) / "index.html").read_text(encoding="utf-8")
+                self.assertEqual(document.count("pageBreakBefore"), letters - 1 if flag else 0)
+                self.assertEqual("break-before: page" in page, flag)
+
+
 class FileTests(unittest.TestCase):
     def test_every_format_is_written_and_well_formed(self):
         with TemporaryDirectory() as root:
