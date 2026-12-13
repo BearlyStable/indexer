@@ -55,17 +55,17 @@ class ReferenceTests(unittest.TestCase):
 class FileTests(unittest.TestCase):
     def test_every_format_is_written_and_well_formed(self):
         with TemporaryDirectory() as root:
-            written = write_all(Path(root) / "out", sample(), "Exam <Index>")
+            written = write_all(Path(root) / "out", sample(), "Sample <Index>")
             self.assertEqual([path.name for path in written],
                              ["index.pdf", "index.docx", "index.txt", "index.html", "index.csv", "index.json",
                               "report.txt"])
             files = {path.name: path for path in written}
             with pymupdf.open(files["index.pdf"]) as document:
                 text = document[0].get_text()
-                self.assertIn("Exam <Index>", text)
+                self.assertIn("Sample <Index>", text)
                 self.assertIn("access control", text)
                 self.assertEqual([title for _, title, _ in document.get_toc()], ["A", "C", "S"])
-                self.assertEqual(document.metadata["title"], "Exam <Index>")
+                self.assertEqual(document.metadata["title"], "Sample <Index>")
             with ZipFile(files["index.docx"]) as archive:
                 body = ElementTree.fromstring(archive.read("word/document.xml"))
                 words = "".join(node.text or "" for node in body.iter() if node.tag.endswith("}t"))

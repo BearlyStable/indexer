@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "book-indexer"
 version = "0.2.0"
-description = "Build a printable index of course books for open-book exams"
+description = "Yet another indexing tool: build a printable back-of-book index from PDF books"
 readme = "README.md"
 requires-python = ">=3.11"
 # PyMuPDF 2 makes a layout model, onnxruntime and numpy mandatory. Nothing here uses them.

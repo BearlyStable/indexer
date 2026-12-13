@@ -1,23 +1,28 @@
 ﻿# Book Indexer
 
-`book-index` reads your course books as PDFs and writes the index you take into an open-book exam: every term, with the book and the printed page numbers where it is taught, laid out to print.
+*Yet another indexing tool.* `book-index` reads PDF books and writes a back-of-book index: every term, with the book and the printed page numbers where it appears, laid out to print.
 
 ```
-book-index books/ -o exam --title "Exam index"
+book-index books/ -o out --title "My index"
 ```
 
 ```
-golden ticket  1(41, 57) | 3(112)
-Group Policy  2(18-20, 77)
-IDS (intrusion detection system)  2(4, 31) | 4(9)
-incident response  1(1, 6, 13, 60)
-  – policy  1(7, 8, 12, 17-19)
-  – team  1(13, 14, 18, 19)
-nmap  3(22, 23, 40)
+branch  1(41, 57) | 3(112)
+garbage collection  2(18-20, 77)
+IDE (integrated development environment)  2(4, 31) | 4(9)
+merge  1(1, 6, 13, 60)
+  – conflict  1(7, 8, 12, 17-19)
+  – strategy  1(13, 14, 18, 19)
+rebase  3(22, 23, 40)
 TCP port 445  3(25)
 ```
 
-It runs on your own computer. No model, no account and no network connection are needed, and the PDF files are never changed.
+- Runs on your own computer. No model, account or network connection is needed, and the PDF files are never changed.
+- Chooses headings from the signals a human indexer uses: titles, bold and italic terms, definitions, names, commands and exact identifiers.
+- Cites the page numbers printed on the pages, not the position in the file.
+- Writes PDF, Word, HTML, text, CSV and JSON, and says in each why a heading was kept.
+- Built to miss as little as possible: it lists subjects you would not have thought to look for, not only the ones you search for.
+- One required dependency: PyMuPDF.
 
 ## Install
 
@@ -29,13 +34,13 @@ python3 -m venv .venv
 python -m pip install .
 ```
 
-The only required package is PyMuPDF. `book-index --check` shows what the installation can do.
+`book-index --check` shows what the installation can do.
 
 ## Use
 
 ```sh
 book-index books/                        # every PDF in the folder, in file-name order
-book-index 1.pdf 2.pdf 3.pdf -o exam     # choose the books and their order
+book-index 1.pdf 2.pdf 3.pdf -o out      # choose the books and their order
 ```
 
 The order of the books sets their numbers. The output folder (default `index-output`) receives:
@@ -62,6 +67,7 @@ Useful options (`book-index --help` lists all of them):
 | `--name TEXT` | Name a book in the key instead of using its file name. Repeat in book order |
 | `--paper letter`, `--columns 3`, `--font-size 8` | Change the print layout |
 | `--ocr` | Read scanned pages with Tesseract (see below) |
+| `--ai MODEL` | Add headings suggested by a language model (see below) |
 
 Read `report.txt` after the first run. If a book's page numbers were detected wrongly, the index is wrong, and the report is where you see it.
 
@@ -77,17 +83,17 @@ A human indexer looks for what the author treats as a subject. `book-index` read
 - exact lookup targets: Windows event IDs, ports, CVE numbers, MITRE ATT&CK technique IDs, SIDs, registry keys and file paths
 - phrases a page keeps returning to
 
-Everyday words, page headers and footers, tables of contents, existing indexes and personal license stamps are left out. A page is marked bold when the term is its title, is defined there, or is set in bold there.
+Everyday words, page headers and footers, tables of contents, existing indexes, personal license stamps, email addresses and random-looking keys are left out. A page is marked bold when the term is its title, is defined there, or is set in bold there.
 
-Each heading records which signal earned its place. Hover over it in `index.html`, or read the `why` column of `index.csv`.
+Each heading records which signal earned its place. Hover over it in `index.html`, or read the `why` column of `index.csv`. The output is reproducible: the same books give the same index on every run.
 
 ## Page numbers
 
-The index cites the numbers printed on the pages, because those are what you see when you turn pages in the exam. They are found by reading the header and footer of every page and keeping the numbers that count up consistently. Roman-numbered front matter (`iv`), chapter-style numbers (`3-12`) and unnumbered pages inside a numbered run are handled. A page with no printed number is cited as `PDF 12`, its position in the file. When a book prints no usable numbers at all, the whole book is cited by PDF page.
+The index cites the numbers printed on the pages, because those are what you see when you turn the pages. They are found by reading the header and footer of every page and keeping the numbers that count up consistently. Roman-numbered front matter (`iv`), chapter-style numbers (`3-12`) and unnumbered pages inside a numbered run are handled. A page with no printed number is cited as `PDF 12`, its position in the file. When a book prints no usable numbers at all, the whole book is cited by PDF page.
 
 ## Your own terms
 
-No program knows what your instructor stressed. Put those terms in a text file and pass it with `--terms`:
+No program knows what matters to you. Put those terms in a text file and pass it with `--terms`:
 
 ```
 # my-terms.txt
@@ -96,7 +102,7 @@ Kerberoasting
 ntds.dit
 ```
 
-Each one is indexed on every page that mentions it, whatever the other rules think.
+Each one is indexed on every page that mentions it, whatever the other rules think. `--ignore` does the opposite for headings you never want printed.
 
 ## Optional: model suggestions
 
@@ -109,7 +115,7 @@ Each one is indexed on every page that mentions it, whatever the other rules thi
 | `--ai openrouter:VENDOR/MODEL` | To OpenRouter. Set `OPENROUTER_API_KEY` |
 | `--ai chatgpt:MODEL` | To OpenAI. Needs `pip install ".[chatgpt]"` and `pdf2index-chatgpt login`. Experimental and untested |
 
-Course books are usually licensed to you personally. Check that licence before you send their text to a service. Answers are cached, so a second run asks only about pages that changed.
+Books are often licensed to you personally. Check the licence before you send a book's text to a service. Answers are cached, so a second run asks only about pages that changed.
 
 ## Scanned books
 
@@ -128,6 +134,7 @@ Measured, not guessed. Three freely available books come with an index made by t
 | Think Python, 2nd ed. (678) | `book-index --detail compact` | 592 | 53% |
 | | `book-index` | 798 | 60% |
 | | `book-index --detail full` | 1,579 | 69% |
+| | `book-index --ai claude` | 1,171 | 71% |
 | | version 0.1 of this project, focused / broad | 361 / 2,671 | 15% / 42% |
 | | original pdf2index, text strategies | 283 | 2% |
 | The Linux Command Line, fifth internet edition (659) | `book-index --detail compact` | 1,142 | 51% |
@@ -141,7 +148,7 @@ Measured, not guessed. Three freely available books come with an index made by t
 | | version 0.1, focused / broad | 939 / 4,426 | 30% / 66% |
 | | original pdf2index, text strategies | 923 | 10% |
 
-The original pdf2index was measured with its three text strategies only. Its two KeyBERT strategies add up to 20 keywords per page and were not run for this table.
+The `--ai claude` row was measured on Think Python only. A language model may know that book and its index, so treat it as an upper bound. The original pdf2index was measured with its three text strategies only. Its two KeyBERT strategies add up to 20 keywords per page and were not run for this table.
 
 To repeat a measurement:
 
@@ -153,8 +160,7 @@ python scripts/gold_eval.py thinkpython2.pdf --index-pages 233-244 --detail stan
 
 - About a third of what a careful author indexes is still missed. These are mostly ordinary words used as subjects without any typographic mark (`testing`, `indentation`). `--detail full`, `--terms` and `--ai` are the ways to close that gap.
 - The index is longer than a hand-made one. Budget time to delete lines in `index.docx`.
-- The rules were tuned on English technical books with selectable text. Slide decks with notes, as used in course books, are the intended use, but none were available to test with. Other languages will index names, commands and marked terms and little else.
-- OCR input is supported, but was not tested for this release because Tesseract was not installed on the development machine.
+- The rules were tuned on English technical books with selectable text. Page numbering was also checked on about 4,000 pages of slide-style books with notes, which have no index of their own to score against. Other languages will index names, commands and marked terms and little else.
 - Headings are flat, with one level of grouping in the printed formats. There are no "see also" references.
 
 ## The original pdf2index
@@ -175,4 +181,4 @@ python -m pip install -e ".[pdf2index]"
 python -m unittest discover -s tests -t .
 ```
 
-The tests build small PDFs on the fly; no books are stored in the repository. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [roadmap](ROADMAP.md).
+The tests build small PDFs on the fly; no books are stored in the repository. CI runs them on Linux, Windows and macOS with Python 3.11 and 3.13, and runs the OCR tests against a real Tesseract. See [CONTRIBUTING.md](CONTRIBUTING.md) and the [roadmap](ROADMAP.md).

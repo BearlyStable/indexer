@@ -2,7 +2,7 @@
 
 ## 0.2.0
 
-A redesign around one job: the printed index for an open-book exam.
+A redesign around one job: a printable back-of-book index built from PDF books.
 
 - `book-index BOOKS...` is the whole interface. It replaces the eleven subcommands, the collection manifest, review overrides, wordbooks, reranking and the legacy-index comparison.
 - Headings are chosen from the evidence a human indexer uses: titles, bold and italic terms, definitions, abbreviations, names, commands, exact identifiers and phrases a page dwells on. The fixed starter-term list is gone.

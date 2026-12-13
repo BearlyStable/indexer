@@ -1,4 +1,4 @@
-"""Build small PDFs that look like course books: headings, bold terms, code, footers with page numbers."""
+"""Build small PDFs that look like technical books: headings, bold terms, code, footers with page numbers."""
 
 import re
 
@@ -82,7 +82,7 @@ def course_book():
     """Twelve pages: a cover, a contents page, then ten numbered pages about Windows authentication."""
     contents = "\n".join(f"Section {n} . . . . . . . . . . . . . . . . . . . . . . {n * 2}" for n in range(1, 13))
     pages = [
-        [("h1", "Windows Authentication"), ("p", "Course book one.")],
+        [("h1", "Windows Authentication"), ("p", "Book one.")],
         [("h1", "Contents"), ("toc", contents)],
         [("h1", "Kerberos Authentication"),
          ("p", "Kerberos issues tickets. A **golden ticket** is a forged ticket-granting ticket. " + FILLER),

@@ -42,7 +42,7 @@ class CommandTests(unittest.TestCase):
     def test_folder_becomes_a_printable_index_and_sources_stay_untouched(self):
         before = {path.name: sha256(path.read_bytes()).hexdigest() for path in self.books.iterdir()}
         out = self.root / "out"
-        code, stdout, stderr = run(self.books, "-o", out, "--title", "Exam", "--password-stdin", stdin="fixture\n")
+        code, stdout, stderr = run(self.books, "-o", out, "--title", "Sample", "--password-stdin", stdin="fixture\n")
         self.assertEqual(code, 0, stderr)
         self.assertEqual({path.name: sha256(path.read_bytes()).hexdigest() for path in self.books.iterdir()}, before)
         self.assertEqual(sorted(path.name for path in out.iterdir()),

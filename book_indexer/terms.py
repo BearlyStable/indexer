@@ -649,7 +649,7 @@ class Harvest:
                 if not (prose and prose + listed >= 2) if self.detail == "compact" else not (prose or listed >= 3):
                     continue
             if self.front and not term.bits & (E_USER | E_AI):
-                # A title page that happens to print the word is not where a student should turn.
+                # A title page that happens to print the word is not where a reader should turn.
                 body = {page: record for page, record in term.pages.items() if page not in self.front}
                 term.pages = body or term.pages
             if not term.bits & E_USER and is_noise(
