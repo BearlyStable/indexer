@@ -81,6 +81,7 @@ A human indexer looks for what the author treats as a subject. `book-index` read
 - names of tools, products and protocols, recognised by their capitals in running text
 - commands typed at a shell prompt, and words set in a code font
 - names built from several joined words, such as `DisableRestrictedAdmin` or `getUserName`, even when used once, in prose or inside a command line
+- PowerShell cmdlets (`Set-DomainObject`) and two-word CamelCase names in lines of code (`CreateInstance`, `LockoutThreshold`): the names of functions, parameters and settings that a reader may be asked about
 - exact lookup targets: Windows event IDs, ports, CVE numbers, MITRE ATT&CK technique IDs, SIDs, registry keys and file paths
 - phrases a page keeps returning to
 
@@ -132,20 +133,20 @@ Measured, not guessed. Three freely available books come with an index made by t
 
 | Book (terms in the author's index) | Tool and setting | Headings written | Author's terms found |
 | --- | --- | ---: | ---: |
-| Think Python, 2nd ed. (678) | `book-index --detail compact` | 594 | 53% |
-| | `book-index` | 803 | 60% |
-| | `book-index --detail full` | 1,582 | 69% |
+| Think Python, 2nd ed. (678) | `book-index --detail compact` | 602 | 53% |
+| | `book-index` | 812 | 61% |
+| | `book-index --detail full` | 1,586 | 70% |
 | | `book-index --ai claude` | 1,171 | 71% |
 | | version 0.1 of this project, focused / broad | 361 / 2,671 | 15% / 42% |
 | | original pdf2index, text strategies | 283 | 2% |
-| The Linux Command Line, fifth internet edition (659) | `book-index --detail compact` | 1,143 | 51% |
-| | `book-index` | 1,650 | 61% |
-| | `book-index --detail full` | 3,404 | 72% |
+| The Linux Command Line, fifth internet edition (659) | `book-index --detail compact` | 1,145 | 51% |
+| | `book-index` | 1,657 | 61% |
+| | `book-index --detail full` | 3,411 | 72% |
 | | version 0.1, focused / broad | 721 / 4,664 | 13% / 50% |
 | | original pdf2index, text strategies | 1,017 | 10% |
-| Pro Git, version 2.1 (103) | `book-index --detail compact` | 914 | 55% |
-| | `book-index` | 1,382 | 63% |
-| | `book-index --detail full` | 3,128 | 66% |
+| Pro Git, version 2.1 (103) | `book-index --detail compact` | 932 | 55% |
+| | `book-index` | 1,426 | 63% |
+| | `book-index --detail full` | 3,165 | 66% |
 | | version 0.1, focused / broad | 939 / 4,426 | 30% / 66% |
 | | original pdf2index, text strategies | 923 | 10% |
 

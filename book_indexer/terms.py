@@ -11,7 +11,7 @@ import re
 
 from .identifiers import event_table_rows, identifiers, wrapped_identifiers
 from .layout import B, I, M, PROMPT, covered
-from .words import CONNECTORS, GENERIC_HEADINGS, NOT_NAMES, PART_LABELS, STOP, VAGUE, WEAK
+from .words import CMDLET_VERBS, CONNECTORS, GENERIC_HEADINGS, NOT_NAMES, PART_LABELS, STOP, VAGUE, WEAK
 
 TOKEN = re.compile(
     r"[A-Z][A-Za-z0-9]{0,5}/[A-Z][A-Za-z0-9]{0,5}(?![\w/])"  # TCP/IP, I/O, S/MIME
@@ -138,6 +138,24 @@ def is_identifier(surface):
     words = [part for part in parts if len(part) >= 3 and (VOWEL.search(part) or part.isupper() and len(part) <= 4)]
     return (len(words) >= 3 and sum(map(len, words)) >= .7 * len(surface)
             and sum(character.isdigit() for character in surface) <= 3)
+
+
+CMDLET_TOKEN = re.compile(r"([A-Z][a-z]+(?:From|To)?)-([A-Z][A-Za-z0-9]{2,})")
+
+
+def is_cmdlet(surface):
+    """A PowerShell cmdlet: an approved verb, a hyphen and a noun, such as Set-DomainObject."""
+    match = CMDLET_TOKEN.fullmatch(surface)
+    return bool(match) and match[1] in CMDLET_VERBS and len(match[2]) >= 3
+
+
+def is_code_name(surface):
+    """A name of two joined words in a line of code, such as CreateInstance or LockoutThreshold."""
+    if not (8 <= len(surface) <= 30 and surface.isascii() and surface.isalnum() and surface[0].isalpha()
+            and re.search(r"[a-z][A-Z]", surface) and sum(character.isdigit() for character in surface) <= 2):
+        return False
+    words = [part for part in WORD_PARTS.findall(surface) if len(part) >= 3 and VOWEL.search(part)]
+    return len(words) >= 2 and sum(map(len, words)) >= .8 * len(surface)
 
 
 def tokenize(unit, intern):
@@ -291,7 +309,8 @@ def occurrences(text, wanted=frozenset()):
     if text.code:
         yield from command_occurrences(text)
         for i, surface in enumerate(text.surfaces):
-            if is_identifier(surface):  # An argument, a registry value or an API name inside a command line.
+            if is_identifier(surface) or is_cmdlet(surface) or is_code_name(surface):
+                # An argument, a registry value, an API or a cmdlet name inside a command line.
                 yield text.singular[i], E_CODE | E_IDENT, i, i
         if wanted:
             yield from listed_occurrences(text, wanted)
@@ -386,7 +405,7 @@ def occurrences(text, wanted=frozenset()):
                         after = True
                     if before or after:
                         bits |= E_PARTIAL
-            if j == i and is_identifier(text.surfaces[i]):
+            if j == i and (is_identifier(text.surfaces[i]) or is_cmdlet(text.surfaces[i])):
                 bits |= E_IDENT
             key = singulars[i] if j == i else " ".join(keys[i:j]) + " " + singulars[j]
             yield key, bits, i, j
@@ -770,6 +789,8 @@ class Harvest:
                 return "subcommand" if commands >= 3 and family and words[0] not in PLAIN_COMMANDS else ""
             if commands >= (3 if key in STOP else level["code"]):
                 return "command"
+        if bits & E_IDENT and count >= level["ident"]:
+            return "identifier"
         if key in STOP and not bits & E_CODE:
             return ""
         if key in GENERIC_HEADINGS:
@@ -794,8 +815,6 @@ class Harvest:
         if code >= (3 if key in STOP else level["code"]) and (
                 code >= .5 * count or (code >= 5 and code >= .15 * count)):
             return "code"
-        if bits & E_IDENT and count >= level["ident"]:
-            return "identifier"
         if key in STOP:
             return ""
         if key in WEAK:

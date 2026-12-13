@@ -12,18 +12,10 @@ from .layout import Unit, content_lines, is_listing, page_title, units
 from .ordering import section, sort_key
 from .terms import (E_AI, E_BOLD, E_CODE, E_COMMAND, E_DEFINED, E_EXACT, E_HEAD, E_ITALIC, E_ITEM, E_PAGE, E_TITLE,
                     E_USER, Harvest, LEVELS, PageEvidence, phrase_key)
+from .words import CMDLET_VERBS
 
 PRIMARY = E_TITLE | E_PAGE | E_DEFINED | E_BOLD | E_AI
 
-# PowerShell approved verbs. A cmdlet such as Invoke-AADIntReconAsOutsider is also asked for by its bare name.
-CMDLET_VERBS = frozenset("""
-Add Approve Assert Backup Block Build Checkpoint Clear Close Compare Complete Compress Confirm Connect Convert
-ConvertFrom ConvertTo Copy Debug Deny Deploy Disable Disconnect Dismount Edit Enable Enter Exit Expand Export Find
-Format Get Grant Group Hide Import Initialize Install Invoke Join Limit Lock Measure Merge Mount Move New Open
-Optimize Out Ping Pop Protect Publish Push Read Receive Redo Register Remove Rename Repair Request Reset Resize
-Resolve Restart Restore Resume Revoke Save Search Select Send Set Show Skip Split Start Step Stop Submit Suspend
-Switch Sync Test Trace Unblock Undo Uninstall Unlock Unprotect Unpublish Unregister Update Use Wait Watch Write
-""".split())
 CMDLET = re.compile(r"([A-Z][a-z]+(?:From|To)?)-([A-Za-z][A-Za-z0-9]{7,})")
 
 

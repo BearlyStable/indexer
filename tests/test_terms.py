@@ -1,6 +1,6 @@
 import unittest
 
-from book_indexer.terms import is_identifier, is_noise
+from book_indexer.terms import is_cmdlet, is_code_name, is_identifier, is_noise
 
 
 class NoiseTests(unittest.TestCase):
@@ -35,3 +35,22 @@ class IdentifierTests(unittest.TestCase):
                      "aaaBBBccc", "snake_case_name", "has-hyphen-parts", "$VariableNameHere", "plainlowercaseword"):
             with self.subTest(text=text):
                 self.assertFalse(is_identifier(text))
+
+
+class CodeNameTests(unittest.TestCase):
+    def test_cmdlets_are_verb_noun_with_a_capitalised_noun(self):
+        for name in ("Set-DomainObject", "Invoke-WebRequest", "Get-Process", "ConvertTo-SecureString", "Get-GPPPassword"):
+            with self.subTest(name=name):
+                self.assertTrue(is_cmdlet(name))
+        for name in ("Read-only", "Split-only", "Pass-The-Hash", "Make-Believe", "Get-it", "Cross-Site", "set-domainobject"):
+            with self.subTest(name=name):
+                self.assertFalse(is_cmdlet(name))
+
+    def test_two_word_code_names(self):
+        for name in ("CreateInstance", "LockoutThreshold", "DuplicateToken", "AllowTcpForwarding", "StructLayout"):
+            with self.subTest(name=name):
+                self.assertTrue(is_code_name(name))
+        for name in ("Mimikatz", "Kerberos", "xC9OR04c", "AAAAB3NzaC1yc2EAAAADAQABAAABAQCB007n", "snake_case_name",
+                     "$UserName", "ICUvax2T9va5", "plainword"):
+            with self.subTest(name=name):
+                self.assertFalse(is_code_name(name))

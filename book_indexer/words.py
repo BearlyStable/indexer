@@ -115,3 +115,14 @@ january february march april june july august september october november decembe
 thursday friday saturday sunday note notes warning tip caution important todo ok yes no true false none null
 figure table chapter section appendix
 """.split())
+
+
+# PowerShell approved verbs. A cmdlet is a verb, a hyphen and a noun: Invoke-AADIntReconAsOutsider.
+CMDLET_VERBS = frozenset("""
+Add Approve Assert Backup Block Build Checkpoint Clear Close Compare Complete Compress Confirm Connect Convert
+ConvertFrom ConvertTo Copy Debug Deny Deploy Disable Disconnect Dismount Edit Enable Enter Exit Expand Export Find
+Format Get Grant Group Hide Import Initialize Install Invoke Join Limit Lock Measure Merge Mount Move New Open
+Optimize Out Ping Pop Protect Publish Push Read Receive Redo Register Remove Rename Repair Request Reset Resize
+Resolve Restart Restore Resume Revoke Save Search Select Send Set Show Skip Split Start Step Stop Submit Suspend
+Switch Sync Test Trace Unblock Undo Uninstall Unlock Unprotect Unpublish Unregister Update Use Wait Watch Write
+""".split())

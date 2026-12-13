@@ -194,6 +194,32 @@ class ListedTermsTests(unittest.TestCase):
         self.assertEqual([ref.label for ref in found["ipconfig /displaydns"].refs], ["2"])
 
     def test_nothing_is_added_when_no_terms_are_listed(self):
-        pages = [[("h1", "Notes")], [("h2", "Topic"), ("code", "[Activator]::CreateInstance($type)"), ("p", FILLER)]]
+        pages = [[("h1", "Notes")], [("h2", "Topic"), ("code", "sekurlsa::pth /user:bob"), ("p", FILLER)]]
         found = entries(build(pages, [None, "1"]))
+        self.assertNotIn("sekurlsa::pth", found)
+
+
+class CodeLineNameTests(unittest.TestCase):
+    """A cmdlet or a CamelCase name in a line of code is worth a heading from its first use."""
+
+    @staticmethod
+    def entries_at(detail):
+        pages = [[("h1", "Registry Notes")]] + [[("h2", f"Topic {n}"), ("p", FILLER)] for n in range(1, 6)]
+        pages[2].append(("code", "Set-DomainObject -Identity bob -Set @{x=1}"))
+        pages[3].append(("code", "$t = [Activator]::CreateInstance($type); $size = $file.FileLength"))
+        pages[4].append(("code", "Get-Process | Where-Object { $_.Id -gt 4 }"))
+        pages[5].append(("code", "Set-DomainObject -Identity alice"))
+        return entries(build(pages, [None] + [str(n) for n in range(1, 6)], detail=detail))
+
+    def test_code_names_are_headings_from_the_first_use(self):
+        found = self.entries_at("standard")
+        self.assertEqual([ref.label for ref in found["set-domainobject"].refs], ["2", "5"])
+        self.assertEqual([ref.label for ref in found["createinstance"].refs], ["3"])
+        self.assertEqual([ref.label for ref in found["get-process"].refs], ["4"])
+        self.assertEqual([ref.label for ref in found["domainobject"].refs], ["2", "5"])  # The bare name of the cmdlet.
+
+    def test_compact_asks_for_a_second_use(self):
+        found = self.entries_at("compact")
+        self.assertIn("set-domainobject", found)
         self.assertNotIn("createinstance", found)
+        self.assertNotIn("get-process", found)
