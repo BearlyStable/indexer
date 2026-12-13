@@ -196,10 +196,14 @@ def read_book(path, number, title, passwords, *, clean=True, ocr=None, cache=Non
     with path.open("rb") as stream:
         digest = file_digest(stream, "sha256").hexdigest()
     with pymupdf.open(path) as document:
-        if not document.is_pdf or not document.page_count:
-            raise ValueError("not a PDF with pages")
+        if not document.is_pdf:
+            raise ValueError("not a PDF")
+        # Count pages only after unlocking: with encrypted object streams, asking before the password
+        # fails inside MuPDF and leaves the document unreadable even after authenticate().
         if unlock_password(document, passwords, path.name, prompt=prompt) is None:
             raise LockedPDF("locked; supply the password")
+        if not document.page_count:
+            raise ValueError("not a PDF with pages")
         cleaning = clean_for_index(document) if clean else {"status": "disabled", "overlays": 0, "annotations": 0}
         changed = bool(cleaning.get("overlays") or cleaning.get("annotations"))
         settings = cache.settings(ocr, changed) if cache else None
