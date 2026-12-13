@@ -20,7 +20,7 @@ from .terms import LEVELS
 
 EXAMPLES = """examples:
   book-index books/                       index every PDF in a folder, in file-name order
-  book-index 1.pdf 2.pdf -o exam         choose the books, their order and the output folder
+  book-index 1.pdf 2.pdf -o exam          choose the books, their order and the output folder
   book-index books/ --detail compact      fewer headings: only what the books mark as a subject
   book-index books/ --terms mine.txt      also index every word and phrase listed in mine.txt
   book-index books/ --first-page 3        printed page 1 is the third page of each PDF
