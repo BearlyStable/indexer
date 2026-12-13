@@ -140,7 +140,7 @@ def score(gold, headings, name):
         found = located = quick = 0
         wanted = cited = 0
         for entry in items:
-            matches = [locators for form in entry["forms"] for locators in lookup.get(form, ())]
+            matches = [locators for form in sorted(entry["forms"]) for locators in lookup.get(form, ())]
             if not matches:
                 continue
             found += 1

@@ -33,6 +33,9 @@ ROMAN_NUMERAL = re.compile(r"[IVX]+")
 NUMBERING = re.compile(r"[A-Z](?:\.\d+)+|\d+(?:[.-]\d+)*[a-z]?")  # A.1, 4.2.3, 3a
 CLI_SHAPE = re.compile(r"(?:^|\s)(?:--?[A-Za-z]|[~.]{0,2}/|[\w-]+\.\w+|[|>]|\d)")
 HASH_LIKE = re.compile(r"(?=[a-f]*\d)(?=\d*[a-f])[0-9a-f]{6,40}")
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+MIXED_TOKEN = re.compile(r"(?=[A-Za-z0-9+/=]*\d)(?=[A-Za-z0-9+/=]*[a-z])(?=[A-Za-z0-9+/=]*[A-Z])[A-Za-z0-9+/=]{16,}")
+SHOUTED_TOKEN = re.compile(r"(?=[A-Z0-9=]*\d)[A-Z0-9=]{12,}")  # Base32 keys: O53XOLLEMF2GCCQ
 ARTICLES = frozenset(("a", "an", "the"))
 SHELL_KEYWORDS = frozenset("for while until if then else elif fi do done case esac select function in".split())
 # Commands whose first argument is a file or a string, never a subcommand.
@@ -359,6 +362,19 @@ def command_occurrences(text):
         yield f"{name.casefold()} {words[1]}", E_COMMAND | E_CODE, f"{name} {words[1]}", None
 
 
+def is_noise(heading):
+    """True for text nobody looks up: an address, or a key or token made of random characters.
+
+    Camel-case names (CommonsCollections5) change case rarely; a random string changes case every few letters.
+    """
+    if EMAIL.search(heading):
+        return True
+    if MIXED_TOKEN.fullmatch(heading):
+        changes = sum(a.isupper() != b.isupper() or a.isdigit() != b.isdigit() for a, b in zip(heading, heading[1:]))
+        return changes >= .35 * len(heading)
+    return bool(SHOUTED_TOKEN.fullmatch(heading))
+
+
 def long_form(short, words):
     """The words before '(SF)' that SF abbreviates, after Schwartz and Hearst."""
     letters = [character for character in short.casefold() if character.isalnum()]
@@ -553,7 +569,7 @@ class Harvest:
 
     def _collect_pages(self, chosen, ignored):
         """Second pass: page-level evidence for the chosen terms, and whether each stands alone."""
-        terms = {key: Term(key) for key in chosen}
+        terms = {key: Term(key) for key in sorted(chosen)}  # A set orders by hash seed, so sort for reproducible output.
         artifacts = defaultdict(lambda: [0, 0])  # key -> pages naming it in prose, pages only listing it
         for page_id, texts, lines in self.pages:
             for text in texts:
@@ -636,6 +652,10 @@ class Harvest:
                 # A title page that happens to print the word is not where a student should turn.
                 body = {page: record for page, record in term.pages.items() if page not in self.front}
                 term.pages = body or term.pages
+            if not term.bits & E_USER and is_noise(
+                    max(term.surfaces.items(), key=lambda item: (item[1], item[0].islower(), item[0]))[0].strip(" .,;:")
+                    if term.surfaces else term.key):
+                continue
             reason = reasons.get(term.key, "")
             if reason in {"command", "subcommand", "code"}:
                 term.kind = "code" if term.kind == "term" else term.kind
