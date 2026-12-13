@@ -52,6 +52,7 @@ The order of the books sets their numbers. The output folder (default `index-out
 | `index.html` | Checking the index on screen, with a filter box |
 | `index.txt` | One line per heading: `Heading: 1(4, 9) \| 2(7)` |
 | `index.csv`, `index.json` | Spreadsheets and scripts. Both say why each heading was kept |
+| `left-out.csv` | Only with `--pages`: the headings the page limit cut, and why they were kept otherwise |
 | `report.txt` | What was read, how pages were numbered, which pages were left out |
 
 Useful options (`book-index --help` lists all of them):
@@ -60,6 +61,7 @@ Useful options (`book-index --help` lists all of them):
 | --- | --- |
 | `--detail compact` | Fewer headings: mostly what the books themselves mark as a subject |
 | `--detail full` | More headings: everything plausible |
+| `--pages N` | Fit the printed index into N pages, keeping the strongest headings (see below) |
 | `--terms FILE` | Always index the words and phrases in this file (one per line) where the books mention them |
 | `--ignore FILE` | Never print these headings |
 | `--first-page N` | Printed page 1 is PDF page N, for when detection gets it wrong (`2=7` sets it for book 2 only) |
@@ -105,6 +107,28 @@ ntds.dit
 ```
 
 Each one is indexed on every page that mentions it, whatever the other rules think. That includes lines of code, singular or plural spellings, and terms written with symbols, such as `sekurlsa::pth` or `ipconfig /displaydns`. A good source for such a list is the questions you expect to be asked: the answer options, and the command and tool names in them. `--ignore` does the opposite for headings you never want printed.
+
+## A page limit
+
+An index you take into a room has to be small enough to turn through. `--pages N` fits the printed index into N pages:
+
+```sh
+book-index books/ --pages 30
+```
+
+The tool builds every level of detail at once, keeps the strongest headings that fit, and writes the others to `left-out.csv` with the evidence behind each, the lowest `--detail` level that would have kept it, and its pages. Nothing is dropped silently: a heading you miss is one line away in that file.
+
+What goes first: headings that only `--detail full` keeps, then those that only `standard` keeps, and inside a level the ones with the weakest evidence (a phrase that is merely repeated before a term the book sets in bold), then those that cite the fewest pages. Never cut: the terms in your `--terms` file, model suggestions, and exact lookups that the books discuss (event IDs, ports, CVE numbers, file paths). If those alone take more than N pages, they are all that is kept, and the output says so.
+
+Pages are counted in the PDF layout, so `--paper`, `--columns` and `--font-size` change how many headings fit; a Word file may break differently. `--pages` replaces `--detail`. A limit larger than the books can fill keeps everything, which is `--detail full` plus a few dozen headings that level drops as redundant.
+
+At the page count of each level, the strongest headings beat the level itself, because the cut is ranked and the levels are not (author's terms with the right page cited, two columns on A4 at 9 pt):
+
+| Book | Pages | `--detail compact` / `standard` | `--pages` at the same size |
+| --- | --- | ---: | ---: |
+| Think Python | 5 / 7 | 53% / 61% | 54% / 62% |
+| The Linux Command Line | 10 / 14 | 51% / 61% | 55% / 63% |
+| Pro Git | 8 / 12 | 55% / 63% | 60% / 66% |
 
 ## Optional: model suggestions
 

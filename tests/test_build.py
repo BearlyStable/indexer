@@ -223,3 +223,25 @@ class CodeLineNameTests(unittest.TestCase):
         self.assertIn("set-domainobject", found)
         self.assertNotIn("createinstance", found)
         self.assertNotIn("get-process", found)
+
+
+class BudgetTierTests(unittest.TestCase):
+    """With a page budget every detail level is built at once, and each heading says which level keeps it."""
+
+    def test_each_tier_holds_what_its_detail_level_keeps(self):
+        pages, numbers = course_book()
+        tiered = build(pages, numbers, budget=1).entries
+        for tier, detail in enumerate(("compact", "standard", "full")):
+            with self.subTest(detail=detail):
+                own = set(entries(build(pages, numbers, detail=detail)))
+                held = {entry.term.casefold() for entry in tiered if entry.tier <= tier}
+                self.assertLessEqual(own, held)
+        self.assertEqual({entry.term.casefold() for entry in tiered if entry.tier == 0},
+                         set(entries(build(pages, numbers, detail="compact"))))
+
+    def test_listed_terms_and_exact_lookups_are_protected(self):
+        pages, numbers = course_book()
+        found = entries(build(pages, numbers, budget=1, terms=["Pass the Hash"]))
+        self.assertTrue(found["pass the hash"].protected)
+        self.assertTrue(found["event id 4624"].protected)
+        self.assertFalse(found["mimikatz"].protected)

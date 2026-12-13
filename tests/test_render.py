@@ -11,7 +11,7 @@ import pymupdf
 
 from book_indexer.build import BookInfo, Entry, Index, Ref
 from book_indexer.ordering import section, sort_key
-from book_indexer.render import page_runs, reference_text, rows, write_all, write_text
+from book_indexer.render import count_pages, page_runs, reference_text, rows, write_all, write_pdf, write_text
 
 
 def refs(book, *labels, primary=()):
@@ -50,6 +50,42 @@ class ReferenceTests(unittest.TestCase):
         (_, group), *_ = rows(sample())
         self.assertEqual([(shown, nested) for _, shown, nested in group][:3],
                          [("access control", False), ("– list", True), ("access token", False)])
+
+
+class PageCountTests(unittest.TestCase):
+    def test_the_dry_run_counts_the_pages_the_pdf_gets(self):
+        entries = [Entry(f"heading number {number:04}", "term", refs(1, number % 50 + 1, number % 7 + 60), "heading")
+                   for number in range(900)]
+        with TemporaryDirectory() as root:
+            for columns, size in ((2, 9.0), (1, 12.0), (3, 7.0)):
+                with self.subTest(columns=columns, size=size):
+                    full = Index(sample().books, entries)
+                    half = Index(sample().books, entries[:450])
+                    for shown in (full, half):
+                        counted = count_pages(shown, "T", columns=columns, font_size=size)
+                        written = write_pdf(Path(root) / "x.pdf", shown, "T", columns=columns, font_size=size)
+                        self.assertEqual(counted, written)
+                    self.assertGreater(count_pages(full, "T", columns=columns, font_size=size),
+                                       count_pages(half, "T", columns=columns, font_size=size))
+
+    def test_headings_a_budget_cut_are_written_to_their_own_file(self):
+        shown = sample(1)
+        cut = next(entry for entry in shown.entries if entry.why == "exact identifier")
+        shown.entries.remove(cut)
+        shown.left_out, shown.page_limit, shown.pages_used = [cut], 1, 1
+        with TemporaryDirectory() as root:
+            written = write_all(Path(root), shown, formats=["txt"])
+            self.assertEqual([path.name for path in written], ["index.txt", "left-out.csv", "report.txt"])
+            lines = (Path(root) / "left-out.csv").read_text(encoding="utf-8").splitlines()
+            self.assertEqual(lines[0], "term,why,kept_at_detail,pages")
+            self.assertTrue(lines[1].endswith(",exact identifier,compact,PDF 3"))
+            report = (Path(root) / "report.txt").read_text(encoding="utf-8")
+            self.assertIn("page budget: 1 pages asked, 1 used; 1 headings left out", report)
+
+    def test_no_file_of_left_out_headings_when_nothing_was_cut(self):
+        with TemporaryDirectory() as root:
+            written = write_all(Path(root), sample(1), formats=["txt"])
+            self.assertNotIn("left-out.csv", [path.name for path in written])
 
 
 class FileTests(unittest.TestCase):

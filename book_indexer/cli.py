@@ -11,17 +11,19 @@ import sys
 
 import pymupdf
 
+from .budget import fit_pages
 from .build import BuildOptions, build_index
 from .cache import ExtractionCache, default_cache_path
 from .files import collect_pdfs
 from .ocr import OCRSettings, available_languages, find_tesseract
-from .render import FORMATS, write_all
+from .render import FORMATS, count_pages, write_all
 from .terms import LEVELS
 
 EXAMPLES = """examples:
   book-index books/                       index every PDF in a folder, in file-name order
   book-index 1.pdf 2.pdf -o out           choose the books, their order and the output folder
   book-index books/ --detail compact      fewer headings: only what the books mark as a subject
+  book-index books/ --pages 30            fit the printed index into 30 pages, strongest headings first
   book-index books/ --terms mine.txt      also index every word and phrase listed in mine.txt
   book-index books/ --first-page 3        printed page 1 is the third page of each PDF
   book-index books/ --ai ollama:qwen3:8b  let a local model propose more headings
@@ -90,9 +92,12 @@ def parser():
     result.add_argument("-q", "--quiet", action="store_true", help="print only the result and problems")
 
     content = result.add_argument_group("what goes into the index")
-    content.add_argument("--detail", choices=tuple(LEVELS), default="standard",
+    content.add_argument("--detail", choices=tuple(LEVELS),
                          help="compact: only what the books mark as a subject. standard: also recurring names, "
                               "phrases and commands. full: everything plausible (default: standard)")
+    content.add_argument("--pages", type=int, metavar="N",
+                         help="fit the printed index into N pages: keep the strongest headings that fit and list "
+                              "the rest in left-out.csv. Replaces --detail; pages are counted in the PDF layout")
     content.add_argument("--terms", type=Path, metavar="FILE", action="append", default=[],
                          help="text file of headings to index wherever the books mention them, one per line")
     content.add_argument("--ignore", type=Path, metavar="FILE", action="append", default=[],
@@ -158,6 +163,10 @@ def main(argv=None):
         formats = [name.strip().casefold() for name in args.formats.split(",") if name.strip()]
         if not formats or set(formats) - set(FORMATS):
             cli.error(f"--formats takes any of: {', '.join(FORMATS)}")
+        if args.pages is not None and args.pages < 1:
+            cli.error("--pages must be at least 1")
+        if args.pages and args.detail:
+            cli.error("--pages decides the detail itself; drop --detail")
         if not 6 <= args.font_size <= 14:
             cli.error("--font-size must be between 6 and 14")
         if not math.isfinite(args.ai_timeout) or args.ai_timeout <= 0:
@@ -176,7 +185,8 @@ def main(argv=None):
         if output in books or output.suffix.casefold() == ".pdf":
             cli.error("--output is a folder, not a PDF")
 
-        options = BuildOptions(detail=args.detail, clean=not args.no_clean, progress=say)
+        options = BuildOptions(detail=args.detail or "standard", budget=args.pages or 0, clean=not args.no_clean,
+                               progress=say)
         options.titles = dict(zip(books, args.name))
         options.first_page = {0: 1} if args.pdf_pages else first_pages(args.first_page)
         for path in args.terms:
@@ -220,10 +230,20 @@ def main(argv=None):
         if not index.entries:
             print("Nothing to index. If the books are scans, try --ocr.", file=sys.stderr)
             return 1
+        if args.pages:
+            say(f"Fitting {len(index.entries)} headings into {args.pages} pages")
+            index = fit_pages(index, args.pages, lambda trial: count_pages(
+                trial, args.title, paper=args.paper, columns=args.columns, font_size=args.font_size))
+            if index.pages_used > args.pages:
+                messages.append(f"The headings you listed alone take {index.pages_used} pages, over the {args.pages} "
+                                f"asked for; they are all that was kept.")
         say("Writing the index")
         written = write_all(output, index, args.title, formats=formats, paper=args.paper, columns=args.columns,
                             font_size=args.font_size, messages=messages)
 
+        if index.page_limit:
+            print(f"Fitted to {index.pages_used} of {index.page_limit} pages: {len(index.entries)} headings kept, "
+                  f"{len(index.left_out)} left out.")
         print(f"{len(index.entries)} headings and {index.references} page references from "
               f"{sum(book.indexed for book in indexed)} pages of {len(indexed)} "
               f"book{'s' if len(indexed) != 1 else ''}.")

@@ -13,6 +13,7 @@ import pymupdf
 
 from .files import atomic_write
 from .ordering import section
+from .terms import TIERS
 
 FORMATS = ("pdf", "docx", "txt", "html", "csv", "json")
 PAPER = {"a4": (11906, 16838), "letter": (12240, 15840)}  # Word measures in twentieths of a point.
@@ -148,6 +149,16 @@ def write_csv(stream, index):
                              ref.pdf_page, "yes" if ref.primary else ""))
 
 
+def write_left_out(stream, index):
+    """What a page budget cut, strongest first, with the lowest detail level that would have kept it."""
+    writer = csv.writer(stream)
+    writer.writerow(("term", "why", "kept_at_detail", "pages"))
+    for entry in index.left_out:
+        writer.writerow((entry.term, entry.why, TIERS[entry.tier],
+                         "; ".join(f"{ref.book}:{ref.label}" if len(index.books) > 1 else ref.label
+                                   for ref in entry.refs)))
+
+
 def write_json(stream, index, title):
     json.dump({
         "title": title,
@@ -164,7 +175,12 @@ def write_json(stream, index, title):
 
 def write_report(stream, index, written=(), messages=()):
     """What was read, how pages were numbered, what was left out, and why headings were kept."""
-    stream.write(f"{len(index.entries)} headings, {index.references} page references, detail: {index.detail}\n\n")
+    stream.write(f"{len(index.entries)} headings, {index.references} page references, detail: {index.detail}\n")
+    if index.page_limit:
+        stream.write(f"page budget: {index.page_limit} pages asked, {index.pages_used} used")
+        stream.write(f"; {len(index.left_out)} headings left out (see left-out.csv)\n" if index.left_out
+                     else "; everything the books support fits, nothing left out\n")
+    stream.write("\n")
     for book in index.books:
         stream.write(f"Book {book.number}: {book.title} ({book.path.name})\n")
         stream.write(f"  status: {book.status}\n")
@@ -274,8 +290,8 @@ def breakable(text):
     return escape(text)
 
 
-def write_pdf(path, index, title, *, paper="a4", columns=2, font_size=9.0):
-    """Lay the index out in columns, with the first and last heading in each page's running head."""
+def pdf_story(index, title, font_size):
+    """The index as a PyMuPDF story, with the term and the letter of each numbered paragraph."""
     single = len(indexed_books(index)) <= 1
     html = [f"<h1>{escape(title)}</h1>"]
     html.extend(f'<p class="n">{escape(line)}</p>' for line in legend(index))
@@ -300,12 +316,37 @@ def write_pdf(path, index, title, *, paper="a4", columns=2, font_size=9.0):
         h1 {{ font-size: {font_size + 7}pt; margin: 0 0 4pt; }}
         h2 {{ font-size: {font_size + 3}pt; margin: 6pt 0 2pt; page-break-after: avoid; }}
     """
-    story = pymupdf.Story("".join(html), user_css=css)
+    return pymupdf.Story("".join(html), user_css=css), terms, letters
+
+
+def pdf_boxes(paper, columns):
+    """The sheet, the column boxes on it and the left margin."""
     sheet = pymupdf.paper_rect(paper)
     left, top, gutter = 34, 40, 16
     width = (sheet.width - 2 * left - gutter * (columns - 1)) / columns
-    boxes = [pymupdf.Rect(left + position * (width + gutter), top, left + position * (width + gutter) + width,
-                          sheet.height - top) for position in range(columns)]
+    return sheet, [pymupdf.Rect(left + position * (width + gutter), top, left + position * (width + gutter) + width,
+                                sheet.height - top) for position in range(columns)], left
+
+
+def count_pages(index, title, *, paper="a4", columns=2, font_size=9.0):
+    """How many pages write_pdf would print, found by laying the index out without drawing it."""
+    story, _, _ = pdf_story(index, title, font_size)
+    _, boxes, _ = pdf_boxes(paper, columns)
+    pages, more = 0, True
+    while more:
+        pages += 1
+        for box in boxes:
+            more, _ = story.place(box)
+            story.draw(None)
+            if not more:
+                break
+    return pages
+
+
+def write_pdf(path, index, title, *, paper="a4", columns=2, font_size=9.0):
+    """Lay the index out in columns, with the first and last heading in each page's running head."""
+    story, terms, letters = pdf_story(index, title, font_size)
+    sheet, boxes, left = pdf_boxes(paper, columns)
     heads, bookmarks = [], {}
     buffer = BytesIO()
     writer = pymupdf.DocumentWriter(buffer)
@@ -456,6 +497,10 @@ def write_all(directory, index, title="Index", *, formats=FORMATS, paper="a4", c
             path = directory / f"index.{kind}"
             writers[kind](path)
             written.append(path)
+    if index.left_out:
+        path = directory / "left-out.csv"
+        atomic_write(path, lambda stream: write_left_out(stream, index))
+        written.append(path)
     report = directory / "report.txt"
     atomic_write(report, lambda stream: write_report(stream, index, written, messages))
     return [*written, report]

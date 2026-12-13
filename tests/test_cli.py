@@ -1,4 +1,5 @@
 from contextlib import redirect_stderr, redirect_stdout
+import csv
 from hashlib import sha256
 import io
 import json
@@ -7,6 +8,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+
+import pymupdf
 
 from book_indexer.cli import first_pages, main
 from book_indexer.files import collect_pdfs
@@ -106,3 +109,54 @@ class CommandTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PageBudgetTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = TemporaryDirectory()
+        self.root = Path(self.folder.name)
+        self.addCleanup(self.folder.cleanup)
+        first = "Alder Birch Cedar Dune Elm Fir Gorse Holly Iris Juniper Kelp Larch".split()
+        second = "Beacon Canal Dome Engine Forge Garden Harbor Island".split()
+        pages = [[("h2", f"{a} {b}"), ("p", f"Notes on the {a} {b}.")] for a in first for b in second]
+        self.book = self.root / "long.pdf"
+        make_book(self.book, pages, numbers=range(1, len(pages) + 1))
+        environment = patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.root / "cache"),
+                                              "LOCALAPPDATA": str(self.root / "cache")})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def terms(self, folder, name="index.csv"):
+        with open(folder / name, encoding="utf-8", newline="") as stream:
+            return {row["term"] for row in csv.DictReader(stream)}
+
+    def test_the_printed_index_fits_and_what_was_cut_is_listed(self):
+        everything, out = self.root / "all", self.root / "out"
+        layout = ("--columns", "1", "--font-size", "14", "--no-cache")
+        self.assertEqual(run(self.book, "-o", everything, "--detail", "full", "--formats", "pdf,csv", *layout)[0], 0)
+        with pymupdf.open(everything / "index.pdf") as document:
+            needed = len(document)
+        self.assertGreater(needed, 2)
+        code, stdout, stderr = run(self.book, "-o", out, "--pages", needed - 1, "--formats", "pdf,csv", *layout)
+        self.assertEqual(code, 0, stderr)
+        with pymupdf.open(out / "index.pdf") as document:
+            used = len(document)
+        self.assertLessEqual(used, needed - 1)
+        kept, cut = self.terms(out), self.terms(out, "left-out.csv")
+        self.assertTrue(cut)
+        self.assertFalse(kept & cut)
+        self.assertLessEqual(self.terms(everything), kept | cut)
+        self.assertIn(f"Fitted to {used} of {needed - 1} pages", stdout)
+        self.assertIn(f"page budget: {needed - 1} pages asked, {used} used", (out / "report.txt").read_text())
+
+    def test_a_budget_the_books_do_not_fill_cuts_nothing(self):
+        out = self.root / "out"
+        code, stdout, stderr = run(self.book, "-o", out, "--pages", 200, "--formats", "csv", "--no-cache")
+        self.assertEqual(code, 0, stderr)
+        self.assertFalse((out / "left-out.csv").exists())
+        self.assertIn("0 left out", stdout)
+
+    def test_pages_and_detail_are_two_ways_to_say_the_same_thing(self):
+        self.assertEqual(run(self.book, "--pages", 5, "--detail", "full")[0], 2)
+        self.assertEqual(run(self.book, "--pages", 0)[0], 2)
+        self.assertEqual(run(self.book, "--pages", -3)[0], 2)

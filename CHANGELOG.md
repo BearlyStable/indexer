@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `--pages N` fits the printed index into N pages. Every detail level is built at once, the weakest headings are cut first (the `full` level, then `standard`, then by weaker evidence, then by fewer pages cited), and what was cut is written to `left-out.csv`. Terms from `--terms`, model suggestions and exact lookups the books discuss are never cut. At the size of each detail level, the fitted index cites the author's pages for 1 to 5 points more of the terms on the three public books.
 - `scripts/lookup_eval.py` checks whether a reader can find the answer to a question: for each question with known answer pages it reports whether a heading cites them and whether a heading from the question leads there.
 - Locked PDFs are unlocked before their pages are counted. Books with encrypted object streams were reported as "not a PDF with pages" even with the right password.
 - Command output is no longer taken for a table of contents: hash-cracker status, `ipconfig` and log lines with a repeated final number keep their pages in the index.

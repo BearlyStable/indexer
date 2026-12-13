@@ -63,6 +63,9 @@ LEVELS = {
 }
 
 
+TIERS = ("compact", "standard", "full")  # From the strongest evidence to the weakest.
+
+
 @dataclass
 class Text:
     """One unit of a page, tokenised."""
@@ -568,22 +571,48 @@ class Harvest:
         names = {word for word, count in capital.items() if count > lower[word]}
         return set(lower), names
 
-    def select(self):
-        """Return the chosen terms, each with its evidence per page."""
+    def _prepare(self):
+        """Read the books once: the evidence for every candidate, and the terms the reader listed or ignored."""
         vocabulary, names = self.vocabulary()
         for _, texts, _ in self.pages:
             prepare_keys(texts, vocabulary, names)
         gathered = self._gather_evidence(vocabulary)
         user, ignored, suggested = self._outside_terms(vocabulary)
-        chosen, reasons = self._choose(gathered, user, ignored)
         listed = {}
         for key, spelling in user.items():
             if key not in ignored:  # Code lines keep plurals, so a listed "secrets" must match as written too.
                 listed[key] = key
                 listed.setdefault(literal_key(spelling), key)
+        return gathered, user, ignored, suggested, listed
+
+    def _select_at_level(self, gathered, user, ignored, suggested, listed):
+        chosen, reasons = self._choose(gathered, user, ignored)
         terms, artifacts = self._collect_pages(chosen, ignored, listed)
         self._add_marks(terms, gathered.definitions, suggested, user)
         return self._finalise(terms, artifacts, gathered.short_forms, reasons)
+
+    def select(self):
+        """Return the chosen terms, each with its evidence per page."""
+        return self._select_at_level(*self._prepare())
+
+    def select_tiers(self):
+        """Select at every detail level from one reading of the books.
+
+        Returns (term, tier) pairs, where tier is the index in TIERS of the lowest level that keeps the term.
+        Each tier holds exactly what select() returns at that level, so a tier is also a ranking: what a book
+        marks as a subject comes first, what only repetition suggests comes last.
+        """
+        prepared = self._prepare()
+        seen = {}
+        original = self.detail
+        try:
+            for tier, detail in enumerate(TIERS):
+                self.detail, self.level = detail, LEVELS[detail]
+                for term in self._select_at_level(*prepared):
+                    seen.setdefault(term.key, (term, tier))
+        finally:
+            self.detail, self.level = original, LEVELS[original]
+        return list(seen.values())
 
     def _gather_evidence(self, vocabulary):
         """First pass: count every candidate over the body pages and the evidence behind it."""

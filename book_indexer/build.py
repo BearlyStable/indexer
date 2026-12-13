@@ -11,7 +11,7 @@ from .labels import ROMAN, Label, resolve
 from .layout import Unit, content_lines, is_listing, page_title, units
 from .ordering import section, sort_key
 from .terms import (E_AI, E_BOLD, E_CODE, E_COMMAND, E_DEFINED, E_EXACT, E_HEAD, E_ITALIC, E_ITEM, E_PAGE, E_TITLE,
-                    E_USER, Harvest, LEVELS, PageEvidence, phrase_key)
+                    E_USER, Harvest, LEVELS, PageEvidence, TIERS, phrase_key)
 from .words import CMDLET_VERBS
 
 PRIMARY = E_TITLE | E_PAGE | E_DEFINED | E_BOLD | E_AI
@@ -22,6 +22,7 @@ CMDLET = re.compile(r"([A-Z][a-z]+(?:From|To)?)-([A-Za-z][A-Za-z0-9]{7,})")
 @dataclass
 class BuildOptions:
     detail: str = "standard"
+    budget: int = 0  # Fit the printed index into this many pages: build every tier and rank the headings.
     clean: bool = True
     ocr: object = None
     cache: object = None
@@ -50,6 +51,8 @@ class Entry:
     kind: str  # term, code, acronym, or the kind of exact identifier
     refs: list
     why: str = ""  # The evidence that earned the heading.
+    tier: int = 0  # 0, 1 or 2: the lowest detail level (compact, standard, full) that keeps it.
+    protected: bool = False  # Listed by the reader, suggested by a model or an exact lookup: a budget never cuts it.
 
 
 @dataclass
@@ -74,6 +77,9 @@ class Index:
     books: list
     entries: list
     detail: str = "standard"
+    left_out: list = field(default_factory=list)  # Headings a page budget cut, strongest first.
+    page_limit: int = 0  # Pages asked for, and pages the printed index takes, when a page budget was set.
+    pages_used: int = 0
 
     @property
     def references(self):
@@ -153,8 +159,9 @@ def display(term):
     return best.strip(" .,;:")
 
 
-def make_entries(terms, labels, cap):
+def make_entries(terms, labels, cap, tiers=None):
     by_key = {term.key: term for term in terms}
+    tiers = tiers or {}
     entries = {}
 
     def add(heading, term, kind, pages):
@@ -163,9 +170,14 @@ def make_entries(terms, labels, cap):
         if not refs or not heading:
             return
         known = entries.get(heading.casefold())
+        tier = tiers.get(term.key, 0)
+        # Words the reader listed or a model suggested, and exact lookups the books discuss, are not budget cuts.
+        protected = bool(term.bits & (E_USER | E_AI)) or (term.reason == "exact identifier" and tier < len(TIERS) - 1)
         if known is None:
-            entries[heading.casefold()] = Entry(heading, kind, refs, term.reason)
+            entries[heading.casefold()] = Entry(heading, kind, refs, term.reason, tier, protected)
         else:
+            known.tier = min(known.tier, tier)
+            known.protected = known.protected or protected
             merged = {(ref.book, ref.pdf_page): ref for ref in known.refs}
             for ref in refs:
                 previous = merged.get((ref.book, ref.pdf_page))
@@ -296,5 +308,12 @@ def build_index(paths, options=None):
     harvest.ignored_terms.extend({label.text for book_labels in labels.values() for label in book_labels.values()
                                   if re.fullmatch(r"[A-Za-z]{1,3}[-.]\d+", label.text)})
     say("Choosing index entries")
+    if options.budget:
+        # Every tier is kept, each heading tagged with the weakest detail level that still keeps it. The page
+        # budget then cuts from the weak end. Pages per heading follow the middle level.
+        ranked = harvest.select_tiers()
+        entries = make_entries([term for term, _ in ranked], labels, LEVELS["standard"]["cap"],
+                               {term.key: tier for term, tier in ranked})
+        return Index(infos, entries, "budget")
     entries = make_entries(harvest.select(), labels, LEVELS[options.detail]["cap"])
     return Index(infos, entries, options.detail)
