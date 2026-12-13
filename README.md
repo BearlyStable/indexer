@@ -103,7 +103,7 @@ Kerberoasting
 ntds.dit
 ```
 
-Each one is indexed on every page that mentions it, whatever the other rules think. `--ignore` does the opposite for headings you never want printed.
+Each one is indexed on every page that mentions it, whatever the other rules think. That includes lines of code, singular or plural spellings, and terms written with symbols, such as `sekurlsa::pth` or `ipconfig /displaydns`. A good source for such a list is the questions you expect to be asked: the answer options, and the command and tool names in them. `--ignore` does the opposite for headings you never want printed.
 
 ## Optional: model suggestions
 

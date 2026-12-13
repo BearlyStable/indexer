@@ -146,3 +146,54 @@ class IdentifierTests(unittest.TestCase):
         found = self.entries_at("compact")
         self.assertIn("disablerestrictedadmin", found)
         self.assertNotIn("getusername", found)
+
+
+class ListedTermsTests(unittest.TestCase):
+    """A term the reader lists is found wherever the books use it, in a line of code or written with symbols."""
+
+    TERMS = ["sekurlsa::pth", "CreateInstance", "System.Activator", "tenant ID", "lsadump"]
+
+    def entries_for(self, kind):
+        lines = {"prose": ["Run sekurlsa::pth to start a process with a stolen hash.",
+                           "The method CreateInstance builds the object at runtime.",
+                           "System.Activator creates objects from a type name.",
+                           "Copy the tenant ID from the portal.", "Use lsadump to read secrets."],
+                 "code": ["mimikatz # sekurlsa::pth /user:bob /ntlm:aaaa", "[Activator]::CreateInstance($type)",
+                          "$t = [System.Activator]::CreateInstance($x)", "tenant ID: 1234", "lsadump::secrets"]}[kind]
+        pages = [[("h1", "Notes")]] + [[("h2", f"Topic {n}"), ("code" if kind == "code" else "p", line), ("p", FILLER)]
+                                       for n, line in enumerate(lines, 1)]
+        return entries(build(pages, [None] + [str(n) for n in range(1, len(pages))], terms=self.TERMS))
+
+    def test_terms_are_found_in_prose_including_symbol_joined_ones(self):
+        found = self.entries_for("prose")
+        for term in self.TERMS:
+            with self.subTest(term=term):
+                self.assertIn(term.casefold(), found)
+        self.assertEqual([ref.label for ref in found["sekurlsa::pth"].refs], ["1"])
+
+    def test_terms_are_found_in_lines_of_code(self):
+        found = self.entries_for("code")
+        for term in ("sekurlsa::pth", "CreateInstance", "System.Activator", "tenant ID"):
+            with self.subTest(term=term):
+                self.assertIn(term.casefold(), found)
+        self.assertEqual([ref.label for ref in found["createinstance"].refs], ["2", "3"])
+
+    def test_a_listed_plural_matches_the_plural_in_a_line_of_code(self):
+        pages = [[("h1", "Notes")],
+                 [("h2", "Choosing"), ("p", "Pick one option or another option. A secret stays hidden. " + FILLER)],
+                 [("h2", "Settings"), ("code", "sp_configure 'show advanced options', 1"), ("p", FILLER)],
+                 [("h2", "Dumps"), ("code", "mimikatz # lsadump::secrets"), ("p", FILLER)]]
+        found = entries(build(pages, [None, "1", "2", "3"], terms=["show advanced options", "lsadump::secrets"]))
+        self.assertEqual([ref.label for ref in found["show advanced options"].refs], ["2"])
+        self.assertEqual([ref.label for ref in found["lsadump::secrets"].refs], ["3"])
+
+    def test_a_term_written_with_a_slash_flag_is_found(self):
+        pages = [[("h1", "Notes")]] + [[("h2", f"Topic {n}"), ("p", FILLER)] for n in range(1, 5)]
+        pages[2].append(("p", "The command ipconfig /displaydns dumps the cache."))
+        found = entries(build(pages, [None, "1", "2", "3", "4"], terms=["ipconfig /displaydns"]))
+        self.assertEqual([ref.label for ref in found["ipconfig /displaydns"].refs], ["2"])
+
+    def test_nothing_is_added_when_no_terms_are_listed(self):
+        pages = [[("h1", "Notes")], [("h2", "Topic"), ("code", "[Activator]::CreateInstance($type)"), ("p", FILLER)]]
+        found = entries(build(pages, [None, "1"]))
+        self.assertNotIn("createinstance", found)

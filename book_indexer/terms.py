@@ -257,13 +257,44 @@ def prepare_keys(texts, vocabulary, names):
         text.keys, text.singular = keys, singulars
 
 
-def occurrences(text):
-    """Yield (key, evidence, first token, last token) for every candidate term in a unit."""
+GLUE = re.compile(r"\s+|\s*[:/\\+]{1,3}\s*|->|\]::\[?")  # Between two tokens of one term: a space, or sekurlsa::pth
+
+
+def listed_occurrences(text, wanted):
+    """Terms the reader asked for by name: anywhere in a line of code, and across symbols such as sekurlsa::pth.
+
+    The candidates above never reach these, because code lines yield only their command and a phrase may not
+    cross punctuation. Prose phrases without symbols are found by the normal path, so they are left out here.
+    """
+    count = len(text.keys)
+    for i in range(count):
+        for j in range(i, min(i + 6, count)):
+            if j > i and not GLUE.fullmatch(text.text[text.ends[j - 1]:text.starts[j]]):
+                break
+            key = wanted.get(text.singular[i] if j == i else " ".join(text.keys[i:j]) + " " + text.singular[j])
+            if key is None:
+                continue
+            glued = any(text.breaks[k] for k in range(i + 1, j + 1))
+            if not (text.code or glued):
+                continue
+            if text.code and j == i and is_identifier(text.surfaces[i]):
+                continue  # Already a candidate of its own.
+            yield key, E_CODE if text.code else 0, i, j
+
+
+def occurrences(text, wanted=frozenset()):
+    """Yield (key, evidence, first token, last token) for every candidate term in a unit.
+
+    wanted maps the spellings of the terms the reader listed to their keys: they are also looked for where
+    candidates are not.
+    """
     if text.code:
         yield from command_occurrences(text)
         for i, surface in enumerate(text.surfaces):
             if is_identifier(surface):  # An argument, a registry value or an API name inside a command line.
                 yield text.singular[i], E_CODE | E_IDENT, i, i
+        if wanted:
+            yield from listed_occurrences(text, wanted)
         return
     flags, breaks, keys, singulars, lowers = text.flags, text.breaks, text.keys, text.singular, text.lowers
     count = len(flags)
@@ -359,6 +390,8 @@ def occurrences(text):
                 bits |= E_IDENT
             key = singulars[i] if j == i else " ".join(keys[i:j]) + " " + singulars[j]
             yield key, bits, i, j
+    if wanted:
+        yield from listed_occurrences(text, wanted)
 
 
 def command_occurrences(text):
@@ -451,8 +484,7 @@ def expansions_in(text):
             yield short, found
 
 
-def phrase_key(phrase, vocabulary=frozenset()):
-    """The merge key for a phrase supplied from outside the book: a word list or a model."""
+def phrase_words(phrase):
     words = []
     for match in TOKEN.finditer(phrase):
         surface = match[0]
@@ -460,9 +492,20 @@ def phrase_key(phrase, vocabulary=frozenset()):
             if surface.endswith(suffix):
                 surface = surface[:-2]
         words.append(surface.casefold().replace("’", "'"))
+    return words
+
+
+def phrase_key(phrase, vocabulary=frozenset()):
+    """The merge key for a phrase supplied from outside the book: a word list or a model."""
+    words = phrase_words(phrase)
     if words and words[-1].isalpha():
         words[-1] = singular(words[-1], vocabulary)
     return " ".join(fold(word) for word in words)
+
+
+def literal_key(phrase):
+    """The key of a phrase as written, with its last word not reduced to the singular."""
+    return " ".join(fold(word) for word in phrase_words(phrase))
 
 
 class Harvest:
@@ -514,7 +557,12 @@ class Harvest:
         gathered = self._gather_evidence(vocabulary)
         user, ignored, suggested = self._outside_terms(vocabulary)
         chosen, reasons = self._choose(gathered, user, ignored)
-        terms, artifacts = self._collect_pages(chosen, ignored)
+        listed = {}
+        for key, spelling in user.items():
+            if key not in ignored:  # Code lines keep plurals, so a listed "secrets" must match as written too.
+                listed[key] = key
+                listed.setdefault(literal_key(spelling), key)
+        terms, artifacts = self._collect_pages(chosen, ignored, listed)
         self._add_marks(terms, gathered.definitions, suggested, user)
         return self._finalise(terms, artifacts, gathered.short_forms, reasons)
 
@@ -593,14 +641,14 @@ class Harvest:
         chosen |= {key for key in gathered.definitions if key not in ignored and len(key.split()) <= 7}
         return chosen, reasons
 
-    def _collect_pages(self, chosen, ignored):
+    def _collect_pages(self, chosen, ignored, listed=None):
         """Second pass: page-level evidence for the chosen terms, and whether each stands alone."""
         terms = {key: Term(key) for key in sorted(chosen)}  # A set orders by hash seed, so sort for reproducible output.
         artifacts = defaultdict(lambda: [0, 0])  # key -> pages naming it in prose, pages only listing it
         for page_id, texts, lines in self.pages:
             for text in texts:
                 found = []
-                for key, bits, i, j in occurrences(text):
+                for key, bits, i, j in occurrences(text, listed or {}):
                     term = terms.get(key)
                     if term is None:
                         continue
