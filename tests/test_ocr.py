@@ -75,7 +75,7 @@ class RealTesseractTests(unittest.TestCase):
             glyphs = canvas.search_for("Silver lantern")[0] * canvas.rect.torect(pymupdf.Rect(0, 0, 1, 1))
             for rotation in (0, 90, 180, 270):
                 page = doc.new_page(width=500, height=700)
-                page.insert_text((70, 80), "Native title")
+                page.insert_text((70, 80), "Native title", rotate=rotation)  # Upright once the page is rotated.
                 target = (pymupdf.Rect(135, 185, 190, 425) if rotation % 180
                           else pymupdf.Rect(135, 185, 375, 240))
                 page.insert_image(target, pixmap=image, rotate=rotation)
