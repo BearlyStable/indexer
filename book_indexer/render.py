@@ -286,7 +286,8 @@ def write_pdf(path, index, title, *, paper="a4", columns=2, font_size=9.0):
         html.append(f"<h2>{escape(letter)}</h2>")
         for entry, shown, nested in entries:
             refs = marked(entry, single, breakable)
-            html.append(f'<p id="e{len(terms)}"{" class=\"s\"" if nested else ""}>'
+            sub = ' class="s"' if nested else ""
+            html.append(f'<p id="e{len(terms)}"{sub}>'
                         f'<span class="t">{breakable(shown)}</span> {refs}</p>')
             terms.append(entry.term)
             letters.append(letter)
