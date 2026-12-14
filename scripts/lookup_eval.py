@@ -50,13 +50,23 @@ def normalise(text):
     return " ".join(tokens(text))
 
 
+ABBREVIATION = re.compile(r"[A-Z][A-Z0-9]{1,5}s?")
+
+
 def forms(heading):
-    """The ways a reader may spell a heading: all of it, and each side of a trailing "(...)"."""
-    found = {normalise(heading)}
+    """The ways a reader may spell a heading: all of it, and each side of a trailing "(...)".
+
+    An abbreviation such as COM or AD is kept in its own case: a reader does not take "evil.com" or "ad"
+    for it, so it only matches the same capitals in the question.
+    """
+    sides = [heading.strip()]
     match = re.fullmatch(r"(.*?)\s*\((.*)\)", heading.strip())
     if match:
-        found |= {normalise(match[1]), normalise(match[2])}
-    return {form for form in found if len(form) >= MIN_FORM}
+        sides = [match[1], match[2]]
+    found = {side if ABBREVIATION.fullmatch(side) else normalise(side) for side in sides}
+    if not match:
+        found = {normalise(heading)} if not ABBREVIATION.fullmatch(heading.strip()) else found
+    return {form for form in found if len(form) >= MIN_FORM or ABBREVIATION.fullmatch(form)}
 
 
 def parse_pages(spec, default_book=1):
@@ -99,18 +109,19 @@ def load_index(path):
     by_page = {}
     for entry in entries:
         for ref in entry["refs"]:
-            by_page.setdefault((ref["book"], str(ref["page"])), set()).add(entry["term"])
+            by_page.setdefault((ref["book"], str(ref["page"])), set()).add(entry["term"])  # A sub-entry is found under its heading.
     return by_page
 
 
 def load_entries(path):
-    """The headings in index order, each with its references in printed order: [(heading, [(book, label, bold)])]."""
+    """The headings in index order, each with its references in printed order and its qualifier if it is a
+    sub-entry: [(heading, [(book, label, bold)], sub)]."""
     try:
         entries = json.loads(Path(path).read_text(encoding="utf-8"))["entries"]
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise SystemExit(f"{path}: not an index.json written by book-index ({error})")
-    return [(entry["term"], [(ref["book"], str(ref["page"]), bool(ref.get("primary"))) for ref in entry["refs"]])
-            for entry in entries]
+    return [(entry["term"], [(ref["book"], str(ref["page"]), bool(ref.get("primary"))) for ref in entry["refs"]],
+             entry.get("sub", "")) for entry in entries]
 
 
 STOP = frozenset("a an and are as at be by can for from how in into is it its of on or that the this to was "
@@ -127,17 +138,21 @@ def page_order(entries, question):
     """The pages a reader opens for a question, in order.
 
     The reader looks up the headings found in the question, those in its first line (the question itself)
-    before those only in the answer options, and the most specific first. Under each heading they open the
-    bold pages first, then the others in printed order.
+    before those only in the answer options, and the most specific first. A sub-entry counts when its
+    qualifier is in the question too, and is tried before its heading. Under each heading they open the bold
+    pages first, then the others in printed order.
     """
     stem, _, rest = question["text"].partition("\n")
     stem_text, all_text = normalise(stem), normalise(question["text"])
     padded_stem, padded_all = f" {stem_text} ", f" {all_text} "
     found = []
-    for heading, refs in entries:
-        if matches(heading, padded_all, set(), False):
-            in_stem = matches(heading, padded_stem, set(), False)
-            found.append(((not in_stem, *(-value for value in specificity(heading)), heading), heading, refs))
+    for heading, refs, *sub in entries:
+        sub = sub[0] if sub else ""
+        if matches(heading, padded_all, set(), False, question["text"]) and (
+                not sub or matches(sub, padded_all, set(), False, question["text"])):
+            in_stem = matches(heading, padded_stem, set(), False, stem)
+            weight = [a + b for a, b in zip(specificity(heading), specificity(sub) if sub else (0, 0))]
+            found.append(((not in_stem, *(-value for value in weight), heading, sub), heading, refs))
     order, seen = [], set()
     for _, heading, refs in sorted(found):
         for book, label, _ in sorted(refs, key=lambda ref: not ref[2]):
@@ -174,8 +189,12 @@ def load_questions(path):
     return questions
 
 
-def matches(heading, padded, words, lenient):
+def matches(heading, padded, words, lenient, raw=""):
     for form in forms(heading):
+        if ABBREVIATION.fullmatch(form):
+            if re.search(rf"(?<![\w.]){re.escape(form)}(?!\w)", raw):
+                return True
+            continue
         if f" {form} " in padded:
             return True
         if lenient and words.issuperset(form.split()):
@@ -190,7 +209,8 @@ def lookup(by_page, question, window=0, lenient=False):
     text = normalise(question["text"])
     padded, words = f" {text} ", set(text.split())
     return {"cited": bool(headings),
-            "matched": sorted(heading for heading in headings if matches(heading, padded, words, lenient)),
+            "matched": sorted(heading for heading in headings
+                              if matches(heading, padded, words, lenient, question["text"])),
             "headings": len(headings)}
 
 

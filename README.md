@@ -50,7 +50,7 @@ The order of the books sets their numbers. The output folder (default `index-out
 | `index.pdf` | Printing: two columns on A4, bold key pages, the first and last heading at the top of each page. An entry is never split between columns, and a column that opens inside a family repeats its heading as `(continued)` |
 | `index.docx` | Editing the index in Word or LibreOffice before you print it |
 | `index.html` | Checking the index on screen, with a filter box |
-| `index.txt` | One line per heading: `Heading: 1(4, 9) \| 2(7)` |
+| `index.txt` | One line per heading: `Heading: 1(4, 9) \| 2(7)`, and `Heading, sub-entry: 4(135)` |
 | `index.csv`, `index.json` | Spreadsheets and scripts. Both say why each heading was kept |
 | `left-out.csv` | Only with `--pages`: the headings the page limit cut, and why they were kept otherwise |
 | `report.txt` | What was read, how pages were numbered, which pages were left out |
@@ -63,6 +63,7 @@ Useful options (`book-index --help` lists all of them):
 | `--detail full` | More headings: everything plausible |
 | `--pages N` | Fit the printed index into N pages, keeping the strongest headings (see below) |
 | `--refs N` | Most pages one heading cites: 6 with `--detail compact`, 10 by default, 16 with `--detail full` |
+| `--subs N` | Most sub-entries for a heading found on more than twice the pages it cites: 3, 6 or 10 by detail level; `--subs 0` for none |
 | `--terms FILE` | Always index the words and phrases in this file (one per line) where the books mention them |
 | `--ignore FILE` | Never print these headings |
 | `--first-page N` | Printed page 1 is PDF page N, for when detection gets it wrong (`2=7` sets it for book 2 only) |
@@ -93,7 +94,20 @@ A human indexer looks for what the author treats as a subject. `book-index` read
 - exact lookup targets: Windows event IDs, ports, CVE numbers, MITRE ATT&CK technique IDs, SIDs, registry keys and file paths
 - phrases a page keeps returning to
 
-Everyday words, page headers and footers, tables of contents, existing indexes, personal license stamps, email addresses and random-looking keys are left out. A page is marked bold when the term is its title, is defined there, or is set in bold there.
+Everyday words, page headers and footers, tables of contents, existing indexes, personal license stamps, email addresses and random-looking keys are left out. Two spellings of one subject are printed once: `/home/me/` under `/home/me`, and an all-lowercase plural (`implants`) with its singular. Names keep their spelling, since `getBeacons` and `getBeacon` are two functions.
+
+Each heading's pages are ranked by the same evidence. The best one or two are bold: a page the term titles, defines or sets in bold ranks first, then pages that use it most. A second page is bold only when it scores within 60 percent of the first, and a heading whose pages are all alike has no bold page.
+
+A heading found on more than twice the pages it may cite gets sub-entries, the way a hand-made index divides `Kerberos`:
+
+```text
+Kerberos 2(40, 44, 51-53) | 3(12) | 5(90)
+  – constrained delegation 3(14, 15, 18)
+  – pass-the-ticket 5(90, 94, 101)
+  – service name 2(44, 47) | 3(6)
+```
+
+A sub-entry is another heading that a page of the term is about: its title, a heading on it or a term it marks. Each cites up to three pages, two sub-entries never lead to the same pages, and they share one alphabetical run with the longer headings that start with the same words. On two sets of practice exams, sub-entries raised the share of questions answered on the first page opened by 4 and 5 points; they add about half again to the printed length.
 
 Each heading records which signal earned its place. Hover over it in `index.html`, or read the `why` column of `index.csv`. The output is reproducible: the same books give the same index on every run.
 
@@ -208,14 +222,14 @@ python scripts/lookup_eval.py out/index.json questions.json
 
 It reports how many answer pages are cited at all, and how many have a heading that also occurs in the question or its options, on the exact pages and within two pages of them. `--detail` levels can be compared by passing several index files. `--verbose` lists the matching headings and `--lenient` accepts a heading whose words occur in any order.
 
-It also simulates a reader at the printed index: they look up the most specific heading in the question first (headings in the question before those only in its options), open the bold pages of that heading first and then the rest in order, and move on to the next heading. The report gives how many questions are answered within 1, 3 and 5 pages opened, and how many are never reached.
+It also simulates a reader at the printed index: they look up the most specific heading in the question first (headings in the question before those only in its options), try a sub-entry first when its qualifier is in the question too, open the bold pages of that heading first and then the rest in order, and move on to the next heading. An abbreviation such as `COM` only matches the same capitals in the question, so `evil.com` does not lead to it. The report gives how many questions are answered within 1, 3 and 5 pages opened, and how many are never reached.
 
 ### Limits
 
 - About a third of what a careful author indexes is still missed. These are mostly ordinary words used as subjects without any typographic mark (`testing`, `indentation`). `--detail full`, `--terms` and `--ai` are the ways to close that gap.
 - The index is longer than a hand-made one. Budget time to delete lines in `index.docx`.
 - The rules were tuned on English technical books with selectable text. Page numbering was also checked on about 4,000 pages of slide-style books with notes, which have no index of their own to score against. Other languages will index names, commands and marked terms and little else.
-- Headings are flat, with one level of grouping in the printed formats. There are no "see also" references.
+- One level of sub-entries, chosen from what the pages are about rather than by meaning; on slide decks some qualifiers are course boilerplate such as `Module Objectives`. There are no "see also" references.
 
 ## The original pdf2index
 

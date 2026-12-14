@@ -2,7 +2,7 @@
 
 from html import escape
 
-from .ordering import section
+from .ordering import section, sort_key
 
 
 def page_runs(refs, emphasis=True):
@@ -89,6 +89,9 @@ def rows(index):
     for letter, entries in sections(index):
         group, parent = [], None
         for entry in entries:
+            if entry.sub:  # Printed under its heading, which comes just before it.
+                group.append((entry, "– " + entry.sub, True))
+                continue
             folded = entry.term.casefold()
             rest = folded[len(parent) + 1:] if parent and folded.startswith(parent + " ") else ""
             # "Berkeley Packet Filters (BPF)" is one heading spelled out, not a family member "– (BPF)".
@@ -97,7 +100,21 @@ def rows(index):
             else:
                 parent = folded
                 group.append((entry, entry.term, False))
-        yield letter, group
+        yield letter, alphabetical_families(group)
+
+
+def alphabetical_families(group):
+    """Put the members of each family in one alphabetical run: sub-entries come after their heading and
+    longer headings after them, so '– Pass-the-Hash' would otherwise print before '– challenge'."""
+    result, start = [], 0
+    while start < len(group):
+        end = start + 1
+        while end < len(group) and group[end][2]:
+            end += 1
+        result.append(group[start])
+        result.extend(sorted(group[start + 1:end], key=lambda row: sort_key(row[1].removeprefix("– "))))
+        start = end
+    return result
 
 
 def indexed_books(index):
@@ -133,5 +150,5 @@ def legend(index):
     if any(ref.label.startswith("PDF ") for entry in index.entries for ref in entry.refs):
         lines.append("PDF 12 is the twelfth page of the file, used where a page carries no reliable printed number.")
     if any(ref.primary for entry in index.entries for ref in entry.refs):
-        lines.append("Bold marks the page where a term is introduced or treated at length.")
+        lines.append("Bold marks the one or two pages that treat a term most: try them first.")
     return lines

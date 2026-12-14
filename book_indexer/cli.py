@@ -103,6 +103,9 @@ def parser():
                          help="most pages one heading cites (default: 6 compact, 10 standard, 16 full; pages the "
                               "book sets the term apart on can raise it to twice that). A lower number fits more "
                               "headings in a printed page, a higher one makes each heading easier to land on")
+    content.add_argument("--subs", type=int, metavar="N",
+                         help="most sub-entries for a heading found on many more pages than it cites, such as "
+                              "'Kerberos – pass-the-ticket' (default: 3 compact, 6 standard, 10 full; 0 for none)")
     content.add_argument("--terms", type=Path, metavar="FILE", action="append", default=[],
                          help="text file of headings to index wherever the books mention them, one per line")
     content.add_argument("--ignore", type=Path, metavar="FILE", action="append", default=[],
@@ -175,6 +178,8 @@ def main(argv=None):
             cli.error("--pages must be at least 1")
         if args.refs is not None and args.refs < 1:
             cli.error("--refs must be at least 1")
+        if args.subs is not None and args.subs < 0:
+            cli.error("--subs cannot be negative")
         if args.pages and args.detail:
             cli.error("--pages decides the detail itself; drop --detail")
         if not 6 <= args.font_size <= 14:
@@ -200,6 +205,7 @@ def main(argv=None):
             cli.error(f"writing the index would replace the input {clashes[0]}; choose another --output")
 
         options = BuildOptions(detail=args.detail or "standard", budget=args.pages or 0, refs=args.refs or 0,
+                               subs=args.subs,
                                clean=not args.no_clean, progress=say)
         options.titles = dict(zip(books, args.name))
         options.first_page = {0: 1} if args.pdf_pages else first_pages(args.first_page)

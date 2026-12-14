@@ -70,8 +70,8 @@ def write_html(stream, index, title, letter_pages=False):
         out(f'<section id="s{position}"><h2>{escape(letter)}</h2><div class="entries">\n')
         for entry, shown, nested in entries:
             refs = marked(entry, single)
-            out(f'<p class="e{" sub" if nested else ""}" data-k="{escape(entry.term.casefold(), quote=True)}" '
-                f'title="{escape(entry.term)}: {escape(entry.why)}"><b class="t">{escape(shown)}</b> '
+            out(f'<p class="e{" sub" if nested else ""}" data-k="{escape(entry.heading.casefold(), quote=True)}" '
+                f'title="{escape(entry.heading)}: {escape(entry.why)}"><b class="t">{escape(shown)}</b> '
                 f"<span>{refs}</span></p>\n")
         out("</div></section>\n")
     out(f'<p id="none">No heading matches.</p>\n</main><script>{PAGE_SCRIPT}</script></body></html>\n')

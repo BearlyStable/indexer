@@ -1,6 +1,6 @@
 import unittest
 
-from book_indexer.terms import is_cmdlet, is_code_name, is_identifier, is_noise
+from book_indexer.reading import is_cmdlet, is_code_name, is_identifier, is_noise
 
 
 class NoiseTests(unittest.TestCase):

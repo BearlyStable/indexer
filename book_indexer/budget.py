@@ -13,6 +13,7 @@ STRENGTH = (
     ("concentrated word",),
     ("recurring phrase",),
     ("exact identifier",),
+    ("sub-entry",),  # After every heading, so a heading is never cut before its own sub-entries.
 )
 RANK = {reason: rank for rank, group in enumerate(STRENGTH) for reason in group}
 MIDDLE = 4
@@ -22,7 +23,7 @@ def cut_order(entries):
     """The headings a budget may cut, strongest first: weaker detail levels go before stronger ones, weaker
     evidence before stronger within a level, and a heading that cites few pages before one that cites many."""
     return sorted(entries, key=lambda entry: (entry.tier, RANK.get(entry.why, MIDDLE), -len(entry.refs),
-                                              entry.term.casefold()))
+                                              entry.heading.casefold()))
 
 
 def largest_fit(pages_for, size, limit):

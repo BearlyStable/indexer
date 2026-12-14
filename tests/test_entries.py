@@ -3,7 +3,8 @@ import unittest
 
 from book_indexer.build import bare_cmdlet, make_entries
 from book_indexer.labels import Label
-from book_indexer.terms import E_TITLE, PageEvidence, Term
+from book_indexer.reading import E_TITLE
+from book_indexer.terms import PageEvidence, Term
 
 
 def term(heading, page=7):
@@ -39,3 +40,17 @@ class CmdletTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class VariantTests(unittest.TestCase):
+    def test_only_safe_spellings_of_one_subject_are_merged(self):
+        labels = {1: {7: Label("70", "printed"), 9: Label("90", "printed")}}
+        entries = make_entries([term("implant", 7), term("implants", 9), term("/home/me", 7), term("/home/me/", 9),
+                                term("getBeacon", 7), term("getBeacons", 9), term("window", 7), term("Windows", 9)],
+                               labels, cap=6)
+        found = {entry.term: [ref.label for ref in entry.refs] for entry in entries}
+        self.assertEqual(len(found["implant"] if "implant" in found else found["implants"]), 2)
+        self.assertEqual(found["/home/me"], ["70", "90"])
+        for kept in ("getBeacon", "getBeacons", "window", "Windows"):
+            self.assertIn(kept, found)
+        self.assertEqual(len(found), 6)

@@ -26,6 +26,12 @@ class CutOrderTests(unittest.TestCase):
                    entry("a", tier=0, why="exact identifier")]
         self.assertEqual([item.term for item in cut_order(entries)], ["a", "b", "c", "d", "e"])
 
+    def test_a_sub_entry_is_cut_before_any_heading_of_its_level(self):
+        divided = entry("a")
+        divided.sub, divided.why = "qualifier", "sub-entry"
+        entries = [divided, entry("a"), entry("z", why="exact identifier")]
+        self.assertEqual([(item.term, item.sub) for item in cut_order(entries)], [("a", ""), ("z", ""), ("a", "qualifier")])
+
     def test_a_reason_nobody_ranked_sits_in_the_middle(self):
         entries = [entry("x", why="recurring phrase"), entry("y", why="something new"), entry("z", why="marked")]
         self.assertEqual([item.term for item in cut_order(entries)], ["z", "y", "x"])

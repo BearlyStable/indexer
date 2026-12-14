@@ -11,7 +11,7 @@ from .terms import TIERS
 def write_text(stream, index):
     single = len(indexed_books(index)) <= 1
     for entry in index.entries:
-        stream.write(f"{entry.term}: {reference_text(entry, single)}\n")
+        stream.write(f"{entry.heading}: {reference_text(entry, single)}\n")
 
 
 def write_csv(stream, index):
@@ -20,7 +20,7 @@ def write_csv(stream, index):
     writer.writerow(("term", "kind", "why", "book", "book_title", "page", "pdf_page", "primary"))
     for entry in index.entries:
         for ref in entry.refs:
-            writer.writerow((entry.term, entry.kind, entry.why, ref.book, titles.get(ref.book, ""), ref.label,
+            writer.writerow((entry.heading, entry.kind, entry.why, ref.book, titles.get(ref.book, ""), ref.label,
                              ref.pdf_page, "yes" if ref.primary else ""))
 
 
@@ -29,7 +29,7 @@ def write_left_out(stream, index):
     writer = csv.writer(stream)
     writer.writerow(("term", "why", "kept_at_detail", "pages"))
     for entry in index.left_out:
-        writer.writerow((entry.term, entry.why, TIERS[entry.tier],
+        writer.writerow((entry.heading, entry.why, TIERS[entry.tier],
                          "; ".join(f"{ref.book}:{ref.label}" if len(index.books) > 1 else ref.label
                                    for ref in entry.refs)))
 
@@ -43,7 +43,7 @@ def write_json(stream, index, title):
         "books": [dict(number=book.number, title=book.title, file=book.path.name, pages=book.pages,
                        indexed_pages=book.indexed, numbering=book.numbering, status=book.status, notes=book.notes)
                   for book in index.books],
-        "entries": [dict(term=entry.term, kind=entry.kind, why=entry.why,
+        "entries": [dict(term=entry.term, **({"sub": entry.sub} if entry.sub else {}), kind=entry.kind, why=entry.why,
                          refs=[dict(book=ref.book, page=ref.label, pdf_page=ref.pdf_page, primary=ref.primary)
                                for ref in entry.refs])
                     for entry in index.entries],

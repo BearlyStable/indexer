@@ -94,6 +94,19 @@ class PagesOpenedTests(unittest.TestCase):
         found = question("Which account signs a ticket?\n- krbtgt\n- Guest", "40")
         self.assertEqual(lookup_eval.pages_opened(self.entries, found), 3)
 
+    def test_a_sub_entry_whose_qualifier_is_in_the_question_is_tried_first(self):
+        entries = [("Kerberos", [(1, "2", True), (1, "9", False)], ""),
+                   ("Kerberos", [(1, "30", False)], "pass-the-ticket"),
+                   ("Kerberos", [(1, "50", False)], "delegation")]
+        found = question("Which Kerberos pass-the-ticket step comes first?", "30")
+        self.assertEqual(lookup_eval.pages_opened(entries, found), 1)
+        self.assertEqual(lookup_eval.pages_opened(entries, question("What is Kerberos?", "50")), None)
+
+    def test_an_abbreviation_matches_only_in_capitals(self):
+        entries = [("COM (Component Object Model)", [(1, "7", False)], "")]
+        self.assertIsNone(lookup_eval.pages_opened(entries, question("Which site is evil.com or com?", "7")))
+        self.assertEqual(lookup_eval.pages_opened(entries, question("Which COM object is hijacked?", "7")), 1)
+
     def test_an_answer_no_matching_heading_cites_is_never_reached(self):
         self.assertIsNone(lookup_eval.pages_opened(self.entries, question("What is a golden ticket?", "60")))
         self.assertEqual(lookup_eval.pages_opened(self.entries, question("What is a golden ticket?", "6"), 1), 1)

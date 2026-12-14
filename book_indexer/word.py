@@ -64,6 +64,29 @@ def end_section(node, paper, columns):
     section(node.find(f"{{{W}}}pPr"), paper, columns)
 
 
+SHORT_FAMILY = 8  # Entries a family may have and still be kept on one column; Word splits longer chains anywhere.
+
+
+def keep_with_next(entries):
+    """For each (entry, shown, nested): whether Word keeps it on the column of the entry after it.
+
+    A short family is kept whole. A longer one keeps its heading with its first member only, because a chain
+    longer than a column makes Word break it at any line, even inside an entry.
+    """
+    keep = [False] * len(entries)
+    start = 0
+    while start < len(entries):
+        end = start + 1
+        while end < len(entries) and entries[end][2]:
+            end += 1
+        if end - start > 1:
+            last = end - 1 if end - start <= SHORT_FAMILY else start + 1
+            for position in range(start, last):
+                keep[position] = True
+        start = end
+    return keep
+
+
 def write_docx(path, index, title, *, paper="a4", columns=2, font_size=9.0, letter_pages=False):
     """The title and key across the page, then the index in columns.
 
@@ -85,10 +108,9 @@ def write_docx(path, index, title, *, paper="a4", columns=2, font_size=9.0, lett
     for position, (letter, entries) in enumerate(letters):
         last = paragraph(body, [(letter, True)], size + 6, keep_next=True,
                          page_break=letter_pages and position > 0, after=40)
-        for number, (entry, shown, nested) in enumerate(entries):
-            family = number + 1 < len(entries) and entries[number + 1][2] and not nested
+        for number, (entry, shown, nested), keep in zip(range(len(entries)), entries, keep_with_next(entries)):
             last = paragraph(body, [(shown + "  ", True), *reference_parts(entry, single)], size, keep_lines=True,
-                             keep_next=family, hanging=140, left=280 if nested else 0)
+                             keep_next=keep, hanging=140, left=280 if nested else 0)
         if letter_pages or position == len(letters) - 1:
             end_section(last, paper, columns)
     paragraph(body, "", 2, after=0)

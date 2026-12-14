@@ -10,11 +10,14 @@ from .extract import LockedPDF, read_book
 from .labels import ROMAN, Label, resolve
 from .layout import Unit, content_lines, is_listing, page_title, units
 from .ordering import section, sort_key
-from .terms import (E_AI, E_BOLD, E_CODE, E_COMMAND, E_DEFINED, E_EXACT, E_HEAD, E_ITALIC, E_ITEM, E_PAGE, E_TITLE,
-                    E_USER, Harvest, LEVELS, PageEvidence, TIERS, phrase_key)
+from .reading import (E_AI, E_BOLD, E_CODE, E_COMMAND, E_DEFINED, E_EXACT, E_HEAD, E_ITALIC, E_ITEM, E_PAGE,
+                      E_TITLE, E_USER, phrase_key)
+from .terms import Harvest, LEVELS, PageEvidence, TIERS
+from .subentries import qualifiers, topics
 from .words import CMDLET_VERBS
 
 PRIMARY = E_TITLE | E_PAGE | E_DEFINED | E_BOLD | E_AI
+BOLD, CLOSE = 2, .6  # Pages a heading sets in bold, and how near the best page's score the second must come.
 
 CMDLET = re.compile(r"([A-Z][a-z]+(?:From|To)?)-([A-Za-z][A-Za-z0-9]{7,})")
 
@@ -24,6 +27,7 @@ class BuildOptions:
     detail: str = "standard"
     budget: int = 0  # Fit the printed index into this many pages: build every tier and rank the headings.
     refs: int = 0  # Most pages a heading cites; 0 takes the number its detail level uses.
+    subs: object = None  # Most sub-entries for a heading; None takes the number its detail level uses.
     clean: bool = True
     ocr: object = None
     cache: object = None
@@ -54,6 +58,12 @@ class Entry:
     why: str = ""  # The evidence that earned the heading.
     tier: int = 0  # 0, 1 or 2: the lowest detail level (compact, standard, full) that keeps it.
     protected: bool = False  # Listed by the reader, suggested by a model or an exact lookup: a budget never cuts it.
+    sub: str = ""  # For a sub-entry: the qualifier printed under the heading, as in 'OpSec, Rubeus'.
+
+    @property
+    def heading(self):
+        """The heading on one line: 'OpSec, Rubeus' for a sub-entry."""
+        return f"{self.term}, {self.sub}" if self.sub else self.term
 
 
 @dataclass
@@ -141,13 +151,11 @@ def choose_pages(term, cap):
         rest = [item for item in scored if not item[3] & PRIMARY]
         scored = strong + rest[:max(cap - len(strong), 0)]
         scored.sort(key=lambda item: (-item[0], item[1], item[2]))
-    primary = set()
-    if len(scored) > 1:
-        leaders = [item for item in scored if item[3] & PRIMARY][:3]
-        if leaders and len(leaders) < len(scored):
-            primary = {(item[1], item[2]) for item in leaders}
-        elif not leaders and len(scored) >= 4 and scored[0][4] >= 3 and scored[0][0] >= 1.5 * scored[1][0]:
-            primary = {(scored[0][1], scored[0][2])}
+    # Bold: the one or two pages to turn to first, those that treat the term most. A second page is bold only
+    # when it comes close to the first, and a heading whose pages are all alike has none.
+    primary = {(book, page) for score, book, page, _, _ in scored[:BOLD] if score >= CLOSE * scored[0][0]}
+    if len(primary) >= len(scored):
+        primary = set()
     return sorted((book, page, (book, page) in primary) for _, book, page, _, _ in scored)
 
 
@@ -167,16 +175,19 @@ def display(term):
     return best.strip(" .,;:")
 
 
-def make_entries(terms, labels, cap, tiers=None):
+def make_entries(terms, labels, cap, tiers=None, subs=0):
+    """The index entries for the chosen terms. subs: sub-entries a heading on more than cap pages may have."""
     by_key = {term.key: term for term in terms}
     tiers = tiers or {}
     entries = {}
+    headings = defaultdict(list)  # term key -> the headings it is printed under
 
     def add(heading, term, kind, pages):
         refs = [Ref(book, page, labels[book][page].text, primary) for book, page, primary in pages
                 if labels[book][page].text]
         if not refs or not heading:
             return
+        headings[term.key].append(heading)
         known = entries.get(heading.casefold())
         tier = tiers.get(term.key, 0)
         # Words the reader listed or a model suggested, and exact lookups the books discuss, are not budget cuts.
@@ -214,7 +225,69 @@ def make_entries(terms, labels, cap, tiers=None):
             heading, pages = display(term), choose_pages(term, cap)
             add(heading, term, term.kind, pages)
             add(bare_cmdlet(heading), term, term.kind, pages)
-    return sorted(entries.values(), key=lambda entry: (section(entry.term) != "#", sort_key(entry.term)))
+
+    about = topics(terms)
+    divided = []
+    for term in terms:
+        for qualifier, pages in qualifiers(term, about, cap, subs):
+            refs = [Ref(book, page, labels[book][page].text, False) for book, page in pages if labels[book][page].text]
+            sub = display(qualifier)
+            for heading in dict.fromkeys(headings[term.key]) if refs else ():
+                if f"{heading} {sub}".casefold() in entries:
+                    continue  # 'authentication challenge' is a heading already, printed as '– challenge'.
+                parent = entries[heading.casefold()]
+                divided.append(Entry(parent.term, parent.kind, refs, "sub-entry", parent.tier, sub=sub))
+    return sorted(merge_variants([*entries.values(), *divided]), key=entry_order)
+
+
+def variant_key(heading):
+    """The heading two spellings of one subject share, or the heading itself.
+
+    Only safe cases: '/home/me/' is '/home/me', and the plural of an all-lowercase word or phrase is its
+    singular ('implants', 'context windows'). Names keep their spelling, since 'getBeacons' and 'getBeacon'
+    are two functions and 'Windows' is not 'window'.
+    """
+    if len(heading) > 1 and heading.endswith("/") and "/" in heading[:-1]:
+        return heading[:-1]
+    if re.fullmatch(r"[a-z]+(?: [a-z]+)*", heading):
+        last = heading.rsplit(" ", 1)[-1]
+        if len(last) > 3 and last.endswith("s") and not last.endswith(("ss", "us", "is")):
+            return heading[:-1]
+    return heading
+
+
+def merge_variants(entries):
+    """Print two spellings of one heading once, under the spelling that cites more pages, with both lists."""
+    keep = {}
+    for entry in entries:
+        if not entry.sub:
+            key = variant_key(entry.term)
+            best = keep.get(key)
+            if best is None or (len(entry.refs), -len(entry.term)) > (len(best.refs), -len(best.term)):
+                keep[key] = entry
+    merged = {}
+    for entry in entries:
+        survivor = keep[variant_key(entry.term)] if not entry.sub else None
+        if entry.sub:
+            parent = keep.get(variant_key(entry.term))
+            entry.term = parent.term if parent else entry.term
+            merged.setdefault((entry.term.casefold(), entry.sub.casefold()), entry)
+            continue
+        if survivor is not entry:
+            pages = {(ref.book, ref.pdf_page): ref for ref in survivor.refs}
+            for ref in entry.refs:
+                if (ref.book, ref.pdf_page) not in pages or ref.primary:
+                    pages[ref.book, ref.pdf_page] = ref
+            survivor.refs = sorted(pages.values(), key=lambda ref: (ref.book, ref.pdf_page))
+            survivor.tier = min(survivor.tier, entry.tier)
+            survivor.protected = survivor.protected or entry.protected
+        merged.setdefault((survivor.term.casefold(), ""), survivor)
+    return list(merged.values())
+
+
+def entry_order(entry):
+    """Index order: symbols and numbers first, then by heading, each heading followed by its sub-entries."""
+    return section(entry.term) != "#", sort_key(entry.term), bool(entry.sub), sort_key(entry.sub)
 
 
 def read_books(paths, options, say):
@@ -334,8 +407,12 @@ def build_index(paths, options=None):
         # Every tier is kept, each heading tagged with the weakest detail level that still keeps it. The page
         # budget then cuts from the weak end. Pages per heading follow the middle level.
         ranked = harvest.select_tiers()
-        entries = make_entries([term for term, _ in ranked], labels, options.refs or LEVELS["standard"]["cap"],
-                               {term.key: tier for term, tier in ranked})
+        level = LEVELS["standard"]
+        entries = make_entries([term for term, _ in ranked], labels, options.refs or level["cap"],
+                               {term.key: tier for term, tier in ranked},
+                               level["subs"] if options.subs is None else options.subs)
         return Index(infos, entries, "budget")
-    entries = make_entries(harvest.select(), labels, options.refs or LEVELS[options.detail]["cap"])
+    level = LEVELS[options.detail]
+    entries = make_entries(harvest.select(), labels, options.refs or level["cap"], None,
+                           level["subs"] if options.subs is None else options.subs)
     return Index(infos, entries, options.detail)

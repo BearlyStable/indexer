@@ -184,7 +184,10 @@ def load_export(path):
     """Read index.json from this tool, or the legacy {print_headings, physical pages} layout."""
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     if "entries" in data:
-        return {entry["term"]: [(ref["page"], ref["primary"]) for ref in entry["refs"]] for entry in data["entries"]}
+        # A sub-entry 'OpSec, Rubeus' is scored as the heading 'OpSec Rubeus', the way gold sub-entries are read.
+        return {" ".join(filter(None, (entry["term"], entry.get("sub")))): [(ref["page"], ref["primary"])
+                                                                            for ref in entry["refs"]]
+                for entry in data["entries"]}
     raise SystemExit(f"{path}: not an index.json written by book-index")
 
 
@@ -215,7 +218,8 @@ def main(argv=None):
         from book_indexer.build import build_index, BuildOptions
         for detail in args.detail or ["standard"]:
             index = build_index([args.book], BuildOptions(detail=detail, skip_pages={args.book: range(int(first), 10**6)}))
-            headings = {entry.term: [(ref.label, ref.primary) for ref in entry.refs] for entry in index.entries}
+            headings = {" ".join(filter(None, (entry.term, entry.sub))): [(ref.label, ref.primary) for ref in entry.refs]
+                        for entry in index.entries}
             results.append((score(gold, headings, f"book-index --detail {detail}"), headings))
     for result, headings in results:
         report(result)

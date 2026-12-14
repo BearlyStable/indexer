@@ -15,7 +15,7 @@ from book_indexer.ordering import section, sort_key
 from book_indexer import render
 from book_indexer.listing import key_title, legend, page_runs, reference_text, rows
 from book_indexer.pdf import count_pages, write_pdf
-from book_indexer.plain import write_text
+from book_indexer.plain import write_json, write_text
 from book_indexer.render import write_all
 
 
@@ -61,6 +61,22 @@ class ReferenceTests(unittest.TestCase):
         (_, group), *_ = rows(sample())
         self.assertEqual([(shown, nested) for _, shown, nested in group][:3],
                          [("access control", False), ("– list", True), ("access token", False)])
+
+    def test_a_sub_entry_prints_under_its_heading_and_names_both_in_plain_files(self):
+        entries = [Entry("Kerberos", "term", refs(1, 3, 9), "heading"),
+                   Entry("Kerberos", "term", refs(1, 40), "sub-entry", sub="pass-the-ticket"),
+                   Entry("Kerberos delegation", "term", refs(1, 12), "heading")]
+        shown = Index(sample().books, entries)
+        (_, group), = rows(shown)
+        self.assertEqual([(text, nested) for _, text, nested in group],
+                         [("Kerberos", False), ("– delegation", True), ("– pass-the-ticket", True)])
+        stream = io.StringIO()
+        write_text(stream, shown)
+        self.assertIn("Kerberos, pass-the-ticket: 1(40)", stream.getvalue())
+        stream = io.StringIO()
+        write_json(stream, shown, "T")
+        found = json.loads(stream.getvalue())["entries"]
+        self.assertEqual([entry.get("sub") for entry in found], [None, "pass-the-ticket", None])
 
     def test_a_spelled_out_acronym_is_its_own_heading_not_a_family_member(self):
         entries = [Entry("Berkeley Packet Filters", "term", refs(1, 3), "heading"),

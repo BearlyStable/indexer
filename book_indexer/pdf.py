@@ -118,12 +118,11 @@ def measure(section, width, css):
               if block.continued]
     story = pymupdf.Story("".join(parts), user_css=css)
     _, filled = story.place(pymupdf.Rect(0, 0, width, TALL))
-    tops, bottoms = {}, {}
+    tops = {}
 
     def record(position):
         if position.id and position.id[0] in "bc":
             tops.setdefault(position.id, position.rect[1])
-            bottoms[position.id] = position.rect[3]
 
     story.element_positions(record)
     order = sorted(tops, key=tops.get)
@@ -151,11 +150,10 @@ def column_html(section, column):
                    for position in column.blocks)
 
 
-def plan(section, heights, width, css, start=0, end=None):
-    """Fill columns with whole blocks of section[start:end]. heights(n) is the height of column n.
-
-    A letter stays with the block after it, and a column that opens inside a family repeats its heading.
-    Returns the columns, or None when a block is taller than every column (only checked if verify is off).
+def plan(section, heights, start=0, end=None):
+    """Fill columns with whole blocks of section[start:end] by their measured heights; heights(n) is the
+    height of column n. A letter stays with the block after it, a column that opens inside a family repeats
+    its heading, and a block taller than a column flows on through columns of its own.
     """
     end = len(section) if end is None else end
     columns = []
@@ -232,7 +230,7 @@ def lay_out(index, title, *, paper="a4", columns=2, font_size=9.0, letter_pages=
         measure(section, width, css)
         first = full - title_height if number == 0 else full
         planned = [verified(section, column, width, css)
-                   for column in plan(section, lambda n: first if n < columns else full, width, css)]
+                   for column in plan(section, lambda n: first if n < columns else full)]
         # The last page of the section: as many columns as before, but balanced in height.
         whole = len(planned) - (len(planned) - 1) % columns - 1
         last = planned[whole:]
@@ -255,7 +253,7 @@ def balance(section, positions, height, columns, width, css):
     best = None
     for _ in range(12):
         middle = (low + high) / 2
-        trial = plan(section, lambda n: middle, width, css, start, end)
+        trial = plan(section, lambda n: middle, start, end)
         if len(trial) <= columns and not any(column.flow >= 0 for column in trial):
             best, high = trial, middle
         else:

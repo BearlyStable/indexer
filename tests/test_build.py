@@ -14,7 +14,7 @@ def build(pages, numbers, **options):
 
 
 def entries(index):
-    return {entry.term.casefold(): entry for entry in index.entries}
+    return {entry.term.casefold(): entry for entry in index.entries if not entry.sub}
 
 
 class CourseBookTests(unittest.TestCase):
@@ -353,6 +353,21 @@ class ReferenceCapTests(unittest.TestCase):
         self.assertEqual(self.cited(refs=4), ["1", "2", "3", "4"])
         self.assertEqual(len(self.cited(refs=20)), 14)
         self.assertEqual(len(self.cited(detail="full", refs=3)), 3)
+
+    def test_a_heading_on_many_more_pages_than_it_cites_is_divided_by_what_they_are_about(self):
+        words = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november".split()
+        pages = [[("h2", f"Topic {word}"),
+                  ("p", f"On host {word} the intruder used lateral movement, and more lateral movement. {FILLER}")]
+                 for word in words]
+        labels = [str(number) for number in range(1, 15)]
+        divided = [entry for entry in build(pages, labels, refs=4).entries if entry.sub]
+        self.assertTrue(divided)
+        self.assertLessEqual(len({entry.sub for entry in divided if entry.term == "lateral movement"}), 6)
+        for entry in divided:
+            self.assertNotIn(entry.sub.casefold(), entry.term.casefold())
+            self.assertLessEqual(len(entry.refs), 3)
+        self.assertFalse([entry for entry in build(pages, labels, refs=4, subs=0).entries if entry.sub])
+        self.assertFalse([entry for entry in build(pages, labels).entries if entry.sub])  # 14 pages, 10 cited.
 
     def test_refs_also_applies_when_a_page_budget_builds_every_level(self):
         self.assertEqual(len(self.cited(budget=1)), 10)
