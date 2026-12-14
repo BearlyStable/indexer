@@ -9,9 +9,11 @@ mind finds the one page that has both.
 from collections import defaultdict
 import re
 
-from .reading import E_BOLD, E_DEFINED, E_HEAD, E_PAGE, E_TITLE
+from .reading import E_BOLD, E_DEFINED, E_HEAD, E_PAGE, E_TITLE, E_USER
 
 TOPIC = E_TITLE | E_PAGE | E_HEAD | E_DEFINED | E_BOLD
+TITLE = E_TITLE | E_PAGE | E_HEAD
+LABEL_PAGES, LABEL_SHARE = 8, .8  # A title heading this many sections, and little else, is a section label.
 PAGES = 3  # Pages one sub-entry cites.
 OVERFLOW = 2  # A heading is divided when it is on more than twice the pages it may cite.
 
@@ -20,10 +22,21 @@ def words(term):
     return set(re.findall(r"\w+", term.key.casefold())) | set(re.findall(r"\w+", term.expansion.casefold()))
 
 
+def is_label(term):
+    """True for a title the books repeat over many sections and hardly use otherwise: 'Expected Results',
+    'Module Objectives', 'Summing Up'. It labels a kind of section rather than naming a subject, so it is
+    neither a heading nor a qualifier, unless the reader listed it.
+    """
+    titled = sum(1 for record in term.pages.values() if record.bits & TITLE)
+    return titled >= LABEL_PAGES and titled >= LABEL_SHARE * len(term.pages) and not term.bits & E_USER
+
+
 def topics(terms):
     """Page id -> the chosen terms the page is about."""
     about = defaultdict(list)
     for term in terms:
+        if is_label(term):
+            continue
         for page, record in term.pages.items():
             if record.bits & TOPIC:
                 about[page].append(term)

@@ -13,7 +13,7 @@ from .ordering import section, sort_key
 from .reading import (E_AI, E_BOLD, E_CODE, E_COMMAND, E_DEFINED, E_EXACT, E_HEAD, E_ITALIC, E_ITEM, E_PAGE,
                       E_TITLE, E_USER, phrase_key)
 from .terms import Harvest, LEVELS, PageEvidence, TIERS
-from .subentries import qualifiers, topics
+from .subentries import is_label, qualifiers, topics
 from .words import CMDLET_VERBS
 
 PRIMARY = E_TITLE | E_PAGE | E_DEFINED | E_BOLD | E_AI
@@ -177,6 +177,7 @@ def display(term):
 
 def make_entries(terms, labels, cap, tiers=None, subs=0):
     """The index entries for the chosen terms. subs: sub-entries a heading on more than cap pages may have."""
+    terms = [term for term in terms if not is_label(term)]
     by_key = {term.key: term for term in terms}
     tiers = tiers or {}
     entries = {}

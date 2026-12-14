@@ -30,7 +30,7 @@ Version 0.2 does one thing: `book-index` turns PDF books into a printable back-o
 1. Recover ordinary words used as subjects (`testing`, `indentation`). They are most of the remaining misses and carry no typographic mark. Simple statistics (frequency, spread, page titles) do not separate them from noise: the best rules reached 6 to 10 percent precision, no better than `--detail full`. Model suggestions do help. A local embedding model is untested.
 2. Merge inflected near-duplicates such as `acquire data` and `acquiring data`. Plurals of lowercase headings and trailing slashes are merged; verb forms and mixed case are not, because `getBeacon` and `getBeacons` are two names.
 3. Cross-references: `SAM, see Security Account Manager`. Abbreviations are printed under both spellings with their pages, so this matters mainly for synonyms.
-4. Sub-entry qualifiers from slide titles include course boilerplate (`Module Objectives`, `Lab 2.2`). Ranking qualifiers by how specific they are made the practice scores worse, so they are only kept apart from duplicates for now; a list of boilerplate titles per book would be the next thing to try.
+4. Sub-entry qualifiers still include some course boilerplate set in bold rather than as a title (`Option B`, `Red Team Tip`). Titles repeated over eight or more sections are now left out as section labels; extending the rule to bold callouts also removed real terms (`domain fronting`), and lowering the share to 60 percent removed `debugging` from Think Python, so both were left as they are.
 5. Word cannot repeat a heading as `(continued)` at the top of a column; a family longer than eight entries may open a Word column with a bare `– member`. The PDF does repeat it.
 
 ## Windows code and application review

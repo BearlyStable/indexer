@@ -94,7 +94,7 @@ A human indexer looks for what the author treats as a subject. `book-index` read
 - exact lookup targets: Windows event IDs, ports, CVE numbers, MITRE ATT&CK technique IDs, SIDs, registry keys and file paths
 - phrases a page keeps returning to
 
-Everyday words, page headers and footers, tables of contents, existing indexes, personal license stamps, email addresses and random-looking keys are left out. Two spellings of one subject are printed once: `/home/me/` under `/home/me`, and an all-lowercase plural (`implants`) with its singular. Names keep their spelling, since `getBeacons` and `getBeacon` are two functions.
+Everyday words, page headers and footers, tables of contents, existing indexes, personal license stamps, email addresses and random-looking keys are left out, and so are section labels: a title the books repeat over eight or more sections and hardly use otherwise, such as `Expected Results` or `Summing Up`. Two spellings of one subject are printed once: `/home/me/` under `/home/me`, and an all-lowercase plural (`implants`) with its singular. Names keep their spelling, since `getBeacons` and `getBeacon` are two functions.
 
 Each heading's pages are ranked by the same evidence. The best one or two are bold: a page the term titles, defines or sets in bold ranks first, then pages that use it most. A second page is bold only when it scores within 60 percent of the first, and a heading whose pages are all alike has no bold page.
 

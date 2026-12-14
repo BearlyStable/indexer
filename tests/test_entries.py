@@ -54,3 +54,20 @@ class VariantTests(unittest.TestCase):
         for kept in ("getBeacon", "getBeacons", "window", "Windows"):
             self.assertIn(kept, found)
         self.assertEqual(len(found), 6)
+
+
+class SectionLabelTests(unittest.TestCase):
+    def test_a_title_repeated_over_many_sections_is_neither_heading_nor_qualifier(self):
+        labels = {1: {page: Label(str(page), "printed") for page in range(1, 40)}}
+        label = Term("expected results", tf=12, bits=E_TITLE, surfaces=Counter({"Expected Results": 12}),
+                     reason="heading", pages={(1, page): PageEvidence(1, E_TITLE, 1) for page in range(1, 37, 3)})
+        found = {entry.heading for entry in make_entries([label, term("Kerberos", 7)], labels, cap=6, subs=6)}
+        self.assertEqual(found, {"Kerberos"})
+
+    def test_a_title_used_in_the_text_too_is_a_subject(self):
+        labels = {1: {page: Label(str(page), "printed") for page in range(1, 40)}}
+        pages = {(1, page): PageEvidence(1, E_TITLE if page % 2 else 0, 1) for page in range(1, 37, 2)}
+        pages.update({(1, page): PageEvidence(2, 0, 2) for page in range(2, 37, 2)})
+        subject = Term("debugging", tf=40, bits=E_TITLE, surfaces=Counter({"debugging": 40}), reason="heading",
+                       pages=pages)
+        self.assertIn("debugging", {entry.heading for entry in make_entries([subject], labels, cap=6)})
