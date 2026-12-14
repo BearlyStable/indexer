@@ -47,7 +47,7 @@ The order of the books sets their numbers. The output folder (default `index-out
 
 | File | For |
 | --- | --- |
-| `index.pdf` | Printing: two columns on A4, bold key pages, the first and last heading at the top of each page |
+| `index.pdf` | Printing: two columns on A4, bold key pages, the first and last heading at the top of each page. An entry is never split between columns, and a column that opens inside a family repeats its heading as `(continued)` |
 | `index.docx` | Editing the index in Word or LibreOffice before you print it |
 | `index.html` | Checking the index on screen, with a filter box |
 | `index.txt` | One line per heading: `Heading: 1(4, 9) \| 2(7)` |
@@ -207,6 +207,8 @@ python scripts/lookup_eval.py out/index.json questions.json
 ```
 
 It reports how many answer pages are cited at all, and how many have a heading that also occurs in the question or its options, on the exact pages and within two pages of them. `--detail` levels can be compared by passing several index files. `--verbose` lists the matching headings and `--lenient` accepts a heading whose words occur in any order.
+
+It also simulates a reader at the printed index: they look up the most specific heading in the question first (headings in the question before those only in its options), open the bold pages of that heading first and then the rest in order, and move on to the next heading. The report gives how many questions are answered within 1, 3 and 5 pages opened, and how many are never reached.
 
 ### Limits
 

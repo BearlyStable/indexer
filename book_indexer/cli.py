@@ -16,7 +16,8 @@ from .build import BuildOptions, build_index
 from .cache import ExtractionCache, default_cache_path
 from .files import collect_pdfs, collisions
 from .ocr import OCRSettings, available_languages, find_tesseract
-from .render import FORMATS, count_pages, output_names, previous_names, write_all
+from .pdf import count_pages
+from .render import FORMATS, output_names, previous_names, write_all
 from .terms import LEVELS
 
 EXAMPLES = """examples:

@@ -16,6 +16,7 @@ Version 0.2 does one thing: `book-index` turns PDF books into a printable back-o
 - **Page numbering** was checked on about 4,000 pages of slide-style books with notes (three sets, 24 volumes): every volume was numbered, with one consistent offset per volume and no fallback to PDF positions.
 - **Repeat builds** produced identical JSON on the two-volume Windows fixture and on *Think Python*. A footer with two competing numbering sequences produced different citations across Python hash seeds in the review below.
 - **Contents and index pages** are told apart from command output: a dotted leader only counts when a page label follows it, and the page numbers must differ from line to line. Eight real pages in two sets had been dropped before; none are now, and the three public books skip the same pages as before.
+- **Simulated exam lookups** (`scripts/lookup_eval.py`, pages opened). On two sets of practice questions for two sets of eight slide-style books (110 and 148 questions with answer pages), a reader following the default index opens the answer page first for 26 and 25 percent, within three pages for 42 and 40 percent, and never reaches it for 5 and 8 questions. The saved output of the original pdf2index reached 17 percent first and 28 percent within three pages on the first set. `--detail full` adds 1 to 2 points, `compact` loses 0 to 2. Most first-page misses come from the heading a reader would choose: a generic word (`report`, `default`, `agent`) cites ten pages, or the answer page is not the bold one. Answer pages were labelled by hand or by a model from the page text, so treat a few points as noise.
 - **Lookups by question** (`scripts/lookup_eval.py`). On 69 practice questions with answer pages in one set of eight slide-style books, every answer page is cited. A heading that occurs in the question leads to it for 94 percent of them at the default setting and 99 percent with `--detail full`, within two pages. The page keys were partly hand-made and several were wrong, and a heading in a wrong option counts as a match, so read this as a rough guide.
 - **Model suggestions** (`--ai claude`) raised the score on Think Python from 60 to 71 percent. One book only, and a model may know it, so this is an upper bound.
 
@@ -26,10 +27,11 @@ Version 0.2 does one thing: `book-index` turns PDF books into a printable back-o
 
 ## Worth doing next
 
-1. Recover ordinary words used as subjects (`testing`, `indentation`). They are most of the remaining misses and carry no typographic mark. Simple statistics (frequency, spread, page titles) do not separate them from noise: the best rules reached 6 to 10 percent precision, no better than `--detail full`. Model suggestions do help. A local embedding model is untested.
-2. Merge near-duplicates such as `acquire data` and `acquiring data`.
-3. Cross-references: `SAM, see Security Account Manager`.
-4. Sub-entries chosen by meaning. Today the printed formats only group headings that share their first words.
+1. Bold the right page. Under the heading a reader picks, the answer page is often cited but not bold: bold goes to definitions and titles, while the page that answers a practical question carries the term several times without a mark. Measure any change with the pages-opened simulation on both practice sets, and against the authors' indexes, before keeping it.
+2. Recover ordinary words used as subjects (`testing`, `indentation`). They are most of the remaining misses and carry no typographic mark. Simple statistics (frequency, spread, page titles) do not separate them from noise: the best rules reached 6 to 10 percent precision, no better than `--detail full`. Model suggestions do help. A local embedding model is untested.
+3. Merge near-duplicates such as `acquire data` and `acquiring data`.
+4. Cross-references: `SAM, see Security Account Manager`.
+5. Sub-entries chosen by meaning. Today the printed formats only group headings that share their first words.
 
 ## Windows code and application review
 

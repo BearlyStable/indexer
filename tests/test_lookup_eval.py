@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 from book_indexer.build import BookInfo, Entry, Index, Ref
-from book_indexer.render import write_json
+from book_indexer.plain import write_json
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "lookup_eval.py"
 spec = importlib.util.spec_from_file_location("lookup_eval", SCRIPT)
@@ -77,6 +77,26 @@ class MatchTests(unittest.TestCase):
         text = "The password file is read by which tool?"
         self.assertEqual(self.found("file password", text), [])
         self.assertEqual(self.found("file password", text, lenient=True), ["file password"])
+
+
+class PagesOpenedTests(unittest.TestCase):
+    """The reader looks up the most specific heading in the question first, and opens bold pages first."""
+    entries = [("ticket", [(1, "2", False), (1, "9", False)]),
+               ("golden ticket", [(1, "5", False), (1, "7", True)]),
+               ("krbtgt", [(1, "40", False)])]
+
+    def test_the_most_specific_heading_in_the_question_is_tried_first(self):
+        found = question("How is a golden ticket forged?", "5")
+        self.assertEqual([page for _, page, _ in lookup_eval.page_order(self.entries, found)], ["7", "5", "2", "9"])
+        self.assertEqual(lookup_eval.pages_opened(self.entries, found), 2)
+
+    def test_headings_in_the_question_come_before_those_only_in_the_options(self):
+        found = question("Which account signs a ticket?\n- krbtgt\n- Guest", "40")
+        self.assertEqual(lookup_eval.pages_opened(self.entries, found), 3)
+
+    def test_an_answer_no_matching_heading_cites_is_never_reached(self):
+        self.assertIsNone(lookup_eval.pages_opened(self.entries, question("What is a golden ticket?", "60")))
+        self.assertEqual(lookup_eval.pages_opened(self.entries, question("What is a golden ticket?", "6"), 1), 1)
 
 
 class EvaluateTests(unittest.TestCase):

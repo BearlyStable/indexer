@@ -103,6 +103,59 @@ def load_index(path):
     return by_page
 
 
+def load_entries(path):
+    """The headings in index order, each with its references in printed order: [(heading, [(book, label, bold)])]."""
+    try:
+        entries = json.loads(Path(path).read_text(encoding="utf-8"))["entries"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise SystemExit(f"{path}: not an index.json written by book-index ({error})")
+    return [(entry["term"], [(ref["book"], str(ref["page"]), bool(ref.get("primary"))) for ref in entry["refs"]])
+            for entry in entries]
+
+
+STOP = frozenset("a an and are as at be by can for from how in into is it its of on or that the this to was "
+                 "what when which who why will with you your".split())
+
+
+def specificity(heading):
+    """How specific a heading is as a lookup: its content words, then its length."""
+    words = normalise(heading).split()
+    return sum(word not in STOP for word in words), len(" ".join(words))
+
+
+def page_order(entries, question):
+    """The pages a reader opens for a question, in order.
+
+    The reader looks up the headings found in the question, those in its first line (the question itself)
+    before those only in the answer options, and the most specific first. Under each heading they open the
+    bold pages first, then the others in printed order.
+    """
+    stem, _, rest = question["text"].partition("\n")
+    stem_text, all_text = normalise(stem), normalise(question["text"])
+    padded_stem, padded_all = f" {stem_text} ", f" {all_text} "
+    found = []
+    for heading, refs in entries:
+        if matches(heading, padded_all, set(), False):
+            in_stem = matches(heading, padded_stem, set(), False)
+            found.append(((not in_stem, *(-value for value in specificity(heading)), heading), heading, refs))
+    order, seen = [], set()
+    for _, heading, refs in sorted(found):
+        for book, label, _ in sorted(refs, key=lambda ref: not ref[2]):
+            if (book, label) not in seen:
+                seen.add((book, label))
+                order.append((book, label, heading))
+    return order
+
+
+def pages_opened(entries, question, window=0):
+    """How many pages the reader opens before an answer page, or None when no matching heading leads there."""
+    answers = expand(question["spans"], window)
+    for opened, (book, label, _) in enumerate(page_order(entries, question), 1):
+        if (book, label) in answers:
+            return opened
+    return None
+
+
 def load_questions(path):
     try:
         raw = json.loads(Path(path).read_text(encoding="utf-8"))
@@ -141,14 +194,17 @@ def lookup(by_page, question, window=0, lenient=False):
             "headings": len(headings)}
 
 
-def evaluate(by_page, questions, window=2, lenient=False):
+def evaluate(by_page, questions, window=2, lenient=False, entries=None):
     rows = []
     for question in questions:
         if not question["spans"]:
             continue
         exact = lookup(by_page, question, 0, lenient)
         near = lookup(by_page, question, window, lenient) if window else exact
-        rows.append({"id": question["id"], "exact": exact, "near": near})
+        row = {"id": question["id"], "exact": exact, "near": near}
+        if entries is not None:
+            row["opened"] = pages_opened(entries, question, min(window, 1))
+        rows.append(row)
     pages = set().union(*(expand(q["spans"]) for q in questions if q["spans"]))
     per_page = [len(by_page.get(page, ())) for page in pages]
     return {"rows": rows, "skipped": sum(not q["spans"] for q in questions),
@@ -173,6 +229,14 @@ def report(name, result, window, verbose, misses):
         found = sum(bool(row[key]["matched"]) for row in rows)
         print(f"  {label:<28}  cited {percent(cited, total):<14} findable {percent(found, total)}")
     print(f"  headings on an answer page    {result['per_page']:.1f} on average")
+    if rows and "opened" in rows[0]:
+        opened = [row["opened"] for row in rows]
+        reached = sorted(value for value in opened if value is not None)
+        print("  pages opened, first match     " + "  ".join(
+            f"<={limit}: {percent(sum(value <= limit for value in reached), total)}" for limit in (1, 3, 5)))
+        if reached:
+            print(f"                                median {reached[len(reached) // 2]} pages when reached at all; "
+                  f"never {total - len(reached)}")
     key = "near" if window else "exact"
     lost = [row["id"] for row in rows if not row[key]["matched"]]
     if lost and misses > 0:
@@ -201,7 +265,7 @@ def main(argv=None):
         parser.error("--window cannot be negative")
     questions = load_questions(args.questions)
     for path in args.index:
-        report(str(path), evaluate(load_index(path), questions, args.window, args.lenient),
+        report(str(path), evaluate(load_index(path), questions, args.window, args.lenient, load_entries(path)),
                args.window, args.verbose, args.misses)
     return 0
 

@@ -13,7 +13,10 @@ import pymupdf
 from book_indexer.build import BookInfo, Entry, Index, Ref
 from book_indexer.ordering import section, sort_key
 from book_indexer import render
-from book_indexer.render import count_pages, page_runs, reference_text, rows, write_all, write_pdf, write_text
+from book_indexer.listing import key_title, legend, page_runs, reference_text, rows
+from book_indexer.pdf import count_pages, write_pdf
+from book_indexer.plain import write_text
+from book_indexer.render import write_all
 
 
 def refs(book, *labels, primary=()):
@@ -59,6 +62,12 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual([(shown, nested) for _, shown, nested in group][:3],
                          [("access control", False), ("– list", True), ("access token", False)])
 
+    def test_a_spelled_out_acronym_is_its_own_heading_not_a_family_member(self):
+        entries = [Entry("Berkeley Packet Filters", "term", refs(1, 3), "heading"),
+                   Entry("Berkeley Packet Filters (BPF)", "term", refs(1, 4), "heading")]
+        (_, group), = rows(Index(sample().books, entries))
+        self.assertEqual([nested for _, _, nested in group], [False, False])
+
 
 class PageCountTests(unittest.TestCase):
     def test_the_dry_run_counts_the_pages_the_pdf_gets(self):
@@ -98,7 +107,7 @@ class PageCountTests(unittest.TestCase):
 
 class LegendTests(unittest.TestCase):
     def test_the_key_says_how_each_book_is_numbered_when_they_differ(self):
-        from book_indexer.render import key_title, legend
+
         shown = sample(2)
         self.assertIn("Page numbers are the ones printed in the books.", legend(shown))
         self.assertEqual(key_title(shown, shown.books[0]), "Book <1>")
@@ -203,6 +212,86 @@ class LetterPageTests(unittest.TestCase):
                 page = (Path(root) / str(flag) / "index.html").read_text(encoding="utf-8")
                 self.assertEqual(document.count("pageBreakBefore"), letters - 1 if flag else 0)
                 self.assertEqual("break-before: page" in page, flag)
+
+
+def families(count=160):
+    """Many families of headings with long page lists, so that columns break inside them."""
+    entries = []
+    for number in range(count):
+        stem = f"{chr(97 + number * 26 // count)}topic {number:03}"
+        entries.append(Entry(stem, "term", refs(1, *range(1, 30, 3)), "heading"))
+        entries.extend(Entry(f"{stem} {word}", "term", refs(1, number % 40 + 1, 77), "heading")
+                       for word in ("policy", "process", "review"))
+    return Index(sample().books, sorted(entries, key=lambda entry: sort_key(entry.term)))
+
+
+def column_tops(document):
+    """For each column of each page: the text of its first line and whether that line is indented."""
+    tops = []
+    for page in document:
+        lines = [line for block in page.get_text("dict")["blocks"] for line in block.get("lines", [])
+                 if 36 < line["bbox"][1] < page.rect.height - 36]
+        for right in (False, True):
+            mine = sorted((line for line in lines if (line["bbox"][0] > page.rect.width / 2) == right),
+                          key=lambda line: line["bbox"][1])
+            if mine:
+                tops.append((page.number, "".join(span["text"] for span in mine[0]["spans"]),
+                             mine[0]["bbox"][3]))
+    return tops
+
+
+class PdfLayoutTests(unittest.TestCase):
+    def test_no_column_opens_inside_an_entry_or_a_family(self):
+        with TemporaryDirectory() as root:
+            path = Path(root) / "x.pdf"
+            for letter_pages in (False, True):
+                with self.subTest(letter_pages=letter_pages):
+                    write_pdf(path, families(), "T", letter_pages=letter_pages)
+                    with pymupdf.open(path) as document:
+                        self.assertGreater(len(document), 3)
+                        tops = column_tops(document)
+                        text = "".join(page.get_text() for page in document)
+                    for page, first, _ in tops[1:]:
+                        self.assertNotRegex(first, r"^(–|\d)", f"page {page + 1} opens with {first!r}")
+                    self.assertIn("(continued)", text)
+
+    def test_the_columns_of_the_last_page_are_balanced(self):
+        with TemporaryDirectory() as root:
+            path = Path(root) / "x.pdf"
+            write_pdf(path, families(), "T")
+            with pymupdf.open(path) as document:
+                last = document[-1]
+                lines = [line["bbox"] for block in last.get_text("dict")["blocks"] for line in block.get("lines", [])
+                         if 36 < line["bbox"][1] < last.rect.height - 36]
+                left = max(box[3] for box in lines if box[0] < last.rect.width / 2)
+                right = max((box[3] for box in lines if box[0] > last.rect.width / 2), default=0)
+        self.assertGreater(right, 0)
+        self.assertLess(abs(left - right), 40)
+
+    def test_an_entry_longer_than_a_column_flows_on_and_the_dry_run_counts_it(self):
+        entries = [Entry("alpha", "term", refs(1, *range(1, 2400)), "heading"),
+                   Entry("beta", "term", refs(1, 5), "heading")]
+        shown = Index(sample().books, entries)
+        with TemporaryDirectory() as root:
+            path = Path(root) / "x.pdf"
+            written = write_pdf(path, shown, "T")
+            with pymupdf.open(path) as document:
+                text = "".join(page.get_text() for page in document)
+        self.assertEqual(written, count_pages(shown, "T"))
+        self.assertIn("2399", text)
+        self.assertIn("beta", text)
+
+    def test_words_stay_searchable_and_the_running_head_keeps_its_dash(self):
+        entries = [Entry(word, "term", refs(1, 5), "heading") for word in ("configuration", "file", "workflow")]
+        with TemporaryDirectory() as root:
+            path = Path(root) / "x.pdf"
+            write_pdf(path, Index(sample().books, entries), "T")
+            with pymupdf.open(path) as document:
+                page = document[0]
+                self.assertTrue(page.search_for("configuration"))
+                self.assertTrue(page.search_for("workflow"))
+                head = page.get_text(clip=pymupdf.Rect(0, 0, page.rect.width, 34)).strip()
+        self.assertEqual(head, "configuration – workflow")
 
 
 class FileTests(unittest.TestCase):

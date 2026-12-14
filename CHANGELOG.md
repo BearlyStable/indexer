@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The PDF never splits an entry between two columns or pages. A column that opens inside a family of headings repeats its heading as `heading (continued)`, a letter is never left alone at the foot of a column, and the columns of the last page (with `--letter-pages`, of each letter's last page) are balanced. Before, on one set of eight books, 75 of 78 columns opened mid-entry and 16 pages of the `--letter-pages` index had an empty right column. The PDF is now about one page longer.
+- Words with `fi`, `fl` and `ff` can be found with the viewer's search; they were printed as ligature glyphs that search did not match. The running head prints its dash and ellipsis correctly instead of `·` and `-`.
+- The Word file keeps each entry on one column, a heading with its first sub-heading, and balances the columns of the last page. Pagination in Word itself has not been checked.
+- A spelled-out abbreviation such as `Berkeley Packet Filters (BPF)` is its own heading in the printed formats, not `– (BPF)` under `Berkeley Packet Filters`.
+- `scripts/lookup_eval.py` also reports how many pages a reader opens before reaching an answer: the most specific heading in the question first, bold pages first.
+- The printed formats are written by separate modules (`pdf`, `word`, `webpage`, `plain`, with `listing` shared); `render` only stages and publishes them.
 - A book named like an output file (`index.pdf` in the output folder) was replaced by the index. The command now refuses such a build before reading the books, and checks again before writing.
 - The output files are written into a private folder and published together. A file held open by another program leaves the previous index untouched, two runs never write into one folder at once, and files the previous run wrote but this one does not (`left-out.csv`, a format no longer asked for) are removed.
 - A build that missed an input, could not open a book or failed OCR on some pages now exits with status 1. `report.txt` names the missing input and the failed PDF pages, and `index.json` says `"complete": false`.
