@@ -45,6 +45,7 @@ class Book:
     cleaning: dict
     cache_hits: int = 0
     body_size: float = 0.0
+    locked: bool = False  # It needed a password.
 
 
 class LockedPDF(ValueError):
@@ -200,7 +201,8 @@ def read_book(path, number, title, passwords, *, clean=True, ocr=None, cache=Non
             raise ValueError("not a PDF")
         # Count pages only after unlocking: with encrypted object streams, asking before the password
         # fails inside MuPDF and leaves the document unreadable even after authenticate().
-        if unlock_password(document, passwords, path.name, prompt=prompt) is None:
+        password = unlock_password(document, passwords, path.name, prompt=prompt)
+        if password is None:
             raise LockedPDF("locked; supply the password")
         if not document.page_count:
             raise ValueError("not a PDF with pages")
@@ -222,4 +224,4 @@ def read_book(path, number, title, passwords, *, clean=True, ocr=None, cache=Non
                 progress(page.number + 1, document.page_count)
         outline = [(level, " ".join(title.split()), target) for level, title, target, *_ in document.get_toc()
                    if 1 <= target <= document.page_count and title.strip()]
-    return Book(path, title, number, digest, pages, outline, cleaning, hits, body_size(pages))
+    return Book(path, title, number, digest, pages, outline, cleaning, hits, body_size(pages), bool(password))

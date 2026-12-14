@@ -35,6 +35,19 @@ class CourseBookTests(unittest.TestCase):
         self.assertEqual(book.skipped, [(1, "before the first numbered page"), (2, "before the first numbered page")])
         self.assertEqual(self.pages("kerberos authentication"), ["1"])
 
+    def test_a_listed_term_before_printed_page_one_is_cited_by_its_pdf_page(self):
+        pages, numbers = course_book()
+        pages[0] = [("h1", "Windows Authentication"), ("p", "Course prerequisites: the Zebra Protocol primer.")]
+        index = build(pages, numbers, terms=["Zebra Protocol", "golden ticket"])
+        found = entries(index)
+        self.assertEqual([ref.label for ref in found["zebra protocol"].refs], ["PDF 1"])
+        # The cover adds nothing else: no other heading cites it, and the contents page is still skipped.
+        self.assertEqual([entry.term for entry in index.entries if any(ref.pdf_page == 1 for ref in entry.refs)],
+                         ["Zebra Protocol"])
+        self.assertEqual(index.books[0].skipped, [(1, "before the first numbered page, searched only for your terms"),
+                                                  (2, "table of contents or index")])
+        self.assertEqual(self.pages("kerberos authentication"), ["1"])
+
     def test_terms_the_author_marked_are_indexed_where_they_are_taught(self):
         self.assertEqual(self.pages("golden ticket"), ["1", "2"])
         self.assertEqual(self.entries["golden ticket"].why, "marked")
@@ -61,6 +74,24 @@ class CourseBookTests(unittest.TestCase):
     def test_page_furniture_is_not_indexed(self):
         for furniture in ("jane roe", "sec000", "example course", "licensed"):
             self.assertFalse([term for term in self.entries if furniture in term], furniture)
+
+
+class RepeatedRowTests(unittest.TestCase):
+    def test_identifiers_in_one_table_row_survive_and_page_furniture_does_not(self):
+        subjects = "kerberos tickets hashes logons registry hives services drivers tokens sessions".split()
+        pages = []
+        for position, subject in enumerate(subjects):
+            blocks = [("h2", f"Working with {subject}"),
+                      ("p", f"Analysts study {subject} while they investigate host number {position}."),
+                      ("p", "Course banner shown on every slide")]
+            if 2 <= position < 6:
+                blocks.append(("p", f"Event ID {4609 + position} records a change to the audit policy."))
+            pages.append(blocks)
+        index = build(pages, list(range(1, 11)), header="SEC000 | Example Course 2026")
+        found = entries(index)
+        for position, number in enumerate(range(4611, 4615), 3):
+            self.assertEqual([ref.pdf_page for ref in found[f"event id {number}"].refs], [position])
+        self.assertFalse([term for term in found if "banner" in term or "example course" in term])
 
 
 class OptionTests(unittest.TestCase):
@@ -116,6 +147,60 @@ class OptionTests(unittest.TestCase):
             index = build_index([first, second, broken], BuildOptions(prompt=False))
         self.assertEqual([(ref.book, ref.label) for ref in entries(index)["mimikatz"].refs], [(1, "7"), (2, "47")])
         self.assertEqual([book.status for book in index.books], ["indexed", "indexed", "failed"])
+
+
+
+def footer_book(path, footers):
+    import pymupdf
+    with pymupdf.open() as document:
+        for position, footer in enumerate(footers):
+            page = document.new_page()
+            page.insert_text((72, 100), f"Notes on subject number {position} and its {position * 7} parts.", fontsize=10)
+            if footer:
+                page.insert_text((200, 790), footer, fontsize=9)
+        document.save(path)
+
+
+class NumberingTests(unittest.TestCase):
+    def test_two_equal_numbering_sequences_give_the_same_pages_on_every_run(self):
+        import os
+        import subprocess
+        import sys
+        script = ("import json, sys; from pathlib import Path; from book_indexer.extract import read_book; "
+                  "from book_indexer.labels import resolve; notes = []; "
+                  "labels, how = resolve(read_book(Path(sys.argv[1]), 1, 'b', [], prompt=False).pages, notes=notes); "
+                  "print(json.dumps([how, notes, sorted((n, l.text) for n, l in labels.items())]))")
+        with TemporaryDirectory() as root:
+            path = Path(root) / "book.pdf"
+            footer_book(path, [f"{n} sheet {100 + n}" for n in range(1, 13)])
+            results = set()
+            for seed in "1234":
+                environment = dict(os.environ, PYTHONHASHSEED=seed)
+                results.add(subprocess.run([sys.executable, "-c", script, str(path)], capture_output=True, text=True,
+                                           check=True, env=environment, cwd=Path(__file__).parent.parent).stdout)
+        self.assertEqual(len(results), 1)
+        how, notes, labels = __import__("json").loads(results.pop())
+        self.assertEqual(how, "PDF page numbers")
+        self.assertEqual([text for _, text in labels], [str(n) for n in range(1, 13)])
+        self.assertIn("two printed numbering sequences fit equally on 12 pages", notes[0])
+
+    def test_a_few_folios_are_not_counted_back_across_a_long_unnumbered_stretch(self):
+        from book_indexer.extract import read_book
+        from book_indexer.labels import resolve
+        with TemporaryDirectory() as root:
+            path = Path(root) / "book.pdf"
+            footer_book(path, [None] * 10 + ["101", "102"])
+            labels, how = resolve(read_book(path, 1, "b", [], prompt=False).pages)
+        self.assertFalse([label.text for label in labels.values() if label.text in {str(n) for n in range(91, 101)}])
+
+    def test_unnumbered_pages_just_before_the_first_folio_take_its_count(self):
+        from book_indexer.extract import read_book
+        from book_indexer.labels import resolve
+        with TemporaryDirectory() as root:
+            path = Path(root) / "book.pdf"
+            footer_book(path, [None, None, *map(str, range(3, 13))])
+            labels, how = resolve(read_book(path, 1, "b", [], prompt=False).pages)
+        self.assertEqual((how, labels[1].text, labels[2].text), ("printed page numbers", "1", "2"))
 
 
 if __name__ == "__main__":

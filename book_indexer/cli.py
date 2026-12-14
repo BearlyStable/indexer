@@ -14,9 +14,9 @@ import pymupdf
 from .budget import fit_pages
 from .build import BuildOptions, build_index
 from .cache import ExtractionCache, default_cache_path
-from .files import collect_pdfs
+from .files import collect_pdfs, collisions
 from .ocr import OCRSettings, available_languages, find_tesseract
-from .render import FORMATS, count_pages, write_all
+from .render import FORMATS, count_pages, output_names, previous_names, write_all
 from .terms import LEVELS
 
 EXAMPLES = """examples:
@@ -193,6 +193,10 @@ def main(argv=None):
         output = args.output.resolve()
         if output in books or output.suffix.casefold() == ".pdf":
             cli.error("--output is a folder, not a PDF")
+        # Checked again just before writing; this check only saves reading the books for nothing.
+        clashes = collisions([output / name for name in [*output_names(formats), *previous_names(output)]], books)
+        if clashes:
+            cli.error(f"writing the index would replace the input {clashes[0]}; choose another --output")
 
         options = BuildOptions(detail=args.detail or "standard", budget=args.pages or 0, refs=args.refs or 0,
                                clean=not args.no_clean, progress=say)
@@ -229,8 +233,13 @@ def main(argv=None):
             suggester = options.suggest = Suggester(provider, cache)
 
         index = build_index(books, options)
+        index.missing = missing
         if suggester:
             messages.append(suggester.summary())
+        if cache is not None and any(book.locked for book in index.books):
+            messages.append(f"The text of the password-protected books is kept in the cache, {default_cache_path()}, "
+                            f"so later builds are faster. Run book-index --clear-cache to delete it, or build with "
+                            f"--no-cache to keep none.")
         indexed = [book for book in index.books if book.indexed]
         for book in index.books:
             if not book.indexed:
@@ -249,7 +258,8 @@ def main(argv=None):
                                 f"asked for; they are all that was kept.")
         say("Writing the index")
         written = write_all(output, index, args.title, formats=formats, paper=args.paper, columns=args.columns,
-                            font_size=args.font_size, letter_pages=args.letter_pages, messages=messages)
+                            font_size=args.font_size, letter_pages=args.letter_pages, messages=messages,
+                            protect=books)
 
         if index.page_limit:
             print(f"Fitted to {index.pages_used} of {index.page_limit} pages: {len(index.entries)} headings kept, "
@@ -267,7 +277,9 @@ def main(argv=None):
         except ValueError:
             shown = output
         print(f"Wrote {', '.join(path.name for path in written)} to {shown}{os.sep}")
-        return 0 if len(indexed) == len(index.books) and not missing else 1
+        if not index.complete:
+            print("The index is incomplete; report.txt lists what could not be read.", file=sys.stderr)
+        return 0 if index.complete else 1
     except (OSError, RuntimeError, ValueError, sqlite3.Error) as error:
         print(f"book-index: {error}", file=sys.stderr)
         return 1

@@ -12,11 +12,13 @@ import pymupdf
 from book_indexer import upstream
 
 
-def make_book(path, pages, locked=False):
+def make_book(path, pages, locked=False, object_streams=False):
     with pymupdf.open() as document:
         for text in ["SKIPCOVER", "SKIPFRONT", *pages]:
             document.new_page().insert_text((60, 80), text)
         options = dict(encryption=pymupdf.PDF_ENCRYPT_AES_256, user_pw="fixture", owner_pw="owner") if locked else {}
+        if object_streams:
+            options["use_objstms"] = 1
         document.save(path, **options)
 
 
@@ -78,6 +80,20 @@ class UpstreamTests(unittest.TestCase):
                 upstream.main([str(path), "--out", str(path), "--non-interactive"])
             self.assertEqual(prior, out.read_bytes())
             self.assertEqual(before, path.read_bytes())
+
+    def test_encrypted_object_streams_unlock_before_counting_pages(self):
+        try:
+            import pypdfium2  # noqa: F401
+        except ImportError:
+            self.skipTest("pdf2index optional dependencies")
+        with TemporaryDirectory() as root:
+            path, out = Path(root) / "source.pdf", Path(root) / "index.txt"
+            make_book(path, ["FIRSTREAL", "SECONDREAL"], locked=True, object_streams=True)
+            pages = list(upstream.book_pages(path, ["fixture"], clean=False, prompt=False))
+            self.assertEqual(pages[0][0], 1)  # Locator 1 is physical page 3.
+            self.assertIn("FIRSTREAL", pages[0][1])
+            with patch("sys.stdin", io.StringIO("fixture\n")):
+                self.assertEqual(upstream.main([str(path), "--out", str(out), "--no-keybert", "--password-stdin"]), 0)
 
 
 if __name__ == "__main__":

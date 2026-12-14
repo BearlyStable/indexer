@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- A book named like an output file (`index.pdf` in the output folder) was replaced by the index. The command now refuses such a build before reading the books, and checks again before writing.
+- The output files are written into a private folder and published together. A file held open by another program leaves the previous index untouched, two runs never write into one folder at once, and files the previous run wrote but this one does not (`left-out.csv`, a format no longer asked for) are removed.
+- A build that missed an input, could not open a book or failed OCR on some pages now exits with status 1. `report.txt` names the missing input and the failed PDF pages, and `index.json` says `"complete": false`.
+- Page numbers no longer depend on the Python hash seed. When a footer prints two numbering sequences that fit equally well, the pages are cited by PDF page and the report says so. Two folios at the end of a book are no longer counted back over ten unnumbered pages.
+- Exact identifiers in a table row at the same height on several pages (`Event ID 4611` to `4614`) were taken for a running header and lost. Lines in the body that name an exact identifier or a listed term are kept; footers and banners that repeat word for word are still removed.
+- With `--terms`, pages before printed page 1 are searched for the listed terms and cited as `PDF n`. Nothing else is taken from them.
+- The legend no longer says "printed page numbers" when some books are numbered by PDF page or by `--first-page`; the key then names the scheme of each book.
+- A bold page inside a range no longer makes the whole range bold: `4, **5**, 6` instead of **4-6**. Plain text keeps `4-6`.
+- `pdf2index` unlocks a PDF before counting its pages, so encrypted files with compressed object streams open with the right password.
+- `pdf2index-chatgpt` could not save a login or a refreshed token.
+- Failed model requests are counted in the `--ai` summary.
+- `scripts/lookup_eval.py` reads exported labels such as `1:A-3` and `1:PDF 12` as one page; `1:=3-12` means the printed label `3-12`. The script is in the source archive, and the release checks run the tests from it.
 - `--letter-pages` starts each letter on a new page in the PDF and the Word file, and in the HTML when it is printed. The title and key share the first page with the first letter. With `--pages` the breaks count toward the limit, so the printed index still fits.
 - `--refs N` sets how many pages one heading may cite. The default stays 6 with `--detail compact`, 10 with `standard` and 16 with `full`, and it also applies with `--pages`. Pages where the book sets a term apart can bring a heading to twice that number; terms from `--terms` and exact lookups cite every page.
 - `--pages N` fits the printed index into N pages. Every detail level is built at once, the weakest headings are cut first (the `full` level, then `standard`, then by weaker evidence, then by fewer pages cited), and what was cut is written to `left-out.csv`. Terms from `--terms`, model suggestions and exact lookups the books discuss are never cut. At the size of each detail level, the fitted index cites the author's pages for 1 to 5 points more of the terms on the three public books.
@@ -13,7 +25,7 @@
 - Names built from three or more joined words (`DisableRestrictedAdmin`, `getUserName`, `FileNotFoundError`) are headings from their first use, in prose and inside command lines. Before, only the typed command of a code line was considered, so parameter values, registry value names and API names there were never headings. `--detail compact` asks for a second use. On the three public books the scores are unchanged and 3 to 20 headings are added; on two sets of slide-style books about 3 percent more headings, about 1 percent of the new ones random strings.
 - PowerShell cmdlets are also listed under the name after the verb: `Invoke-AADIntReconAsOutsider` can be found under `AADIntReconAsOutsider`, the way a question or a script may spell it. Only distinctive CamelCase names get the second entry (`ChildItem`, `SecureString`), not `Process` or `Content`.
 - Email addresses and random-looking keys (API tokens, base32 secrets) are left out of the index unless they are in your `--terms` file.
-- The output is reproducible: the same books give the same index on every run.
+- The output is reproducible: the same books give the same index on every run, whatever the Python hash seed.
 
 ## 0.2.0
 

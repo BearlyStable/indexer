@@ -6,6 +6,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from book_indexer.build import BookInfo, Entry, Index, Ref
+from book_indexer.render import write_json
+
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "lookup_eval.py"
 spec = importlib.util.spec_from_file_location("lookup_eval", SCRIPT)
 lookup_eval = importlib.util.module_from_spec(spec)
@@ -41,10 +44,12 @@ class PageTests(unittest.TestCase):
         self.assertEqual(lookup_eval.expand([(1, "5", None)], 1), {(1, "4"), (1, "5"), (1, "6")})
         self.assertEqual(lookup_eval.expand([(1, "xii", None)], 2), {(1, "xii")})
         self.assertEqual(lookup_eval.expand([(2, "1", None)], 3), {(2, str(n)) for n in range(0, 5)})
+        self.assertEqual(lookup_eval.expand(lookup_eval.parse_pages("=003"), 2), {(1, "003")})
 
     def test_bad_pages_are_refused(self):
-        with self.assertRaises(ValueError):
-            lookup_eval.parse_pages(["3:"])
+        for item in ("3:", "1:=", "1:3-", "1:PDF twelve"):
+            with self.subTest(item=item), self.assertRaises(ValueError):
+                lookup_eval.parse_pages([item])
         with self.assertRaises(ValueError):
             lookup_eval.expand(lookup_eval.parse_pages(["9-4"]))
 
@@ -92,6 +97,26 @@ class EvaluateTests(unittest.TestCase):
         none = {"id": "N", "text": "No page", "spans": []}
         result = lookup_eval.evaluate(self.pages, [none, question("firewall rules", "10")], window=0)
         self.assertEqual((len(result["rows"]), result["skipped"]), (1, 1))
+
+    def test_exported_labels_round_trip_without_matching_plain_page_three(self):
+        labels = [("Appendix", "A-3", 9), ("Chapter", "3-12", 10),
+                  ("Unnumbered", "PDF 12", 12), ("Decoy", "3", 3)]
+        entries = [Entry(term, "term", [Ref(1, physical, label, True)]) for term, label, physical in labels]
+        book = BookInfo(1, "Sample", Path("sample.pdf"), pages=12)
+        with tempfile.TemporaryDirectory() as folder:
+            index_file, questions_file = Path(folder, "index.json"), Path(folder, "questions.json")
+            with index_file.open("w", encoding="utf-8") as stream:
+                write_json(stream, Index([book], entries), "Sample index")
+            # Every heading occurs in the question, so only its page can rule out a decoy.
+            text = "Appendix, Chapter, Unnumbered or Decoy?"
+            questions_file.write_text(json.dumps([
+                {"text": text, "pages": page} for page in ("1:A-3", "1:=3-12", "1:PDF 12", "1:3-12")
+            ]), encoding="utf-8")
+            result = lookup_eval.evaluate(lookup_eval.load_index(index_file),
+                                          lookup_eval.load_questions(questions_file))
+        for score in ("exact", "near"):
+            self.assertEqual([row[score]["matched"] for row in result["rows"]],
+                             [["Appendix"], ["Chapter"], ["Unnumbered"], ["Decoy"]])
 
     def test_command_line_report(self):
         with tempfile.TemporaryDirectory() as folder:

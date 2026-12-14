@@ -74,29 +74,40 @@ def candidates(page, running=frozenset()):
             found["chapter"][match[1], int(match[2])] = core
         else:
             words = core.split()
-            for word in {words[0], words[-1]}:
+            for word in dict.fromkeys((words[0], words[-1])):  # Ordered: a set's order changes from run to run.
                 word = word.strip("|·•-–—,.")
                 if word.isascii() and word.isdecimal() and len(word) <= 4:
                     found["arabic"].setdefault(int(word), 1)  # Weaker: it shares a line with other text.
     return found
 
 
-def consistent_runs(values, total):
-    """Accept the candidate whose distance from the page position matches nearby pages."""
+def consistent_runs(values, total, ambiguous=None):
+    """Accept the candidate whose distance from the page position matches nearby pages.
+
+    When two candidates are equally supported nearby, the offset more pages of the book support wins. When
+    that ties too, as on a footer printing two numbering sequences, the page is left unnumbered rather than
+    guessed, and its number is added to ambiguous.
+    """
     offsets = {number: {number - value for value in page} for number, page in values.items()}
+    across = Counter(offset for page in offsets.values() for offset in page)
     accepted = {}
-    for number, page in values.items():
-        best = None
-        for value, strength in page.items():
+    for number, page in sorted(values.items()):
+        ranked = []
+        for value, strength in sorted(page.items()):
             offset = number - value
             support = sum(offset in offsets.get(other, ()) for other in range(number - WINDOW, number + WINDOW + 1)
                           if other != number)
-            rank = support, strength if isinstance(strength, int) else 2
-            if best is None or rank > best[0]:
-                best = rank, value, offset
-        needed = 1 if total <= 6 or best[0][1] == 2 else 2
-        if best and best[0][0] >= needed:
-            accepted[number] = best[2]
+            ranked.append(((support, strength if isinstance(strength, int) else 2, across[offset]), offset))
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        (rank, offset), rest = ranked[0], ranked[1:]
+        needed = 1 if total <= 6 or rank[1] == 2 else 2
+        if rank[0] < needed:
+            continue
+        if rest and rest[0][0] == rank and rest[0][1] != offset:
+            if ambiguous is not None:
+                ambiguous.add(number)
+            continue
+        accepted[number] = offset
     return accepted  # page number -> offset
 
 
@@ -118,7 +129,9 @@ def fill(accepted, total, blocked):
             offset, distance = accepted[before], min(number - before, after - number)
         elif before is not None and number - before <= 3:
             offset, distance = accepted[before], number - before
-        elif before is None and after is not None:
+        elif before is None and after is not None and after - number <= 3:
+            # Only a few pages back: a long unnumbered stretch before the first folio is front matter or a
+            # different scheme, and counting back across it would print numbers the book never shows.
             offset, distance = accepted[after], after - number
         else:
             continue
@@ -127,12 +140,26 @@ def fill(accepted, total, blocked):
     return inferred
 
 
-def resolve(pages, overrides=None):
-    """Return {page number: Label} and a one-line description of the numbering."""
+def resolve(pages, overrides=None, notes=None):
+    """Return {page number: Label} and a one-line description of the numbering.
+
+    Anything a reader should check, such as competing numbering sequences, is appended to notes.
+    """
     total = len(pages)
     running = running_positions(pages)
     found = {page.number: candidates(page, running) for page in pages}
-    arabic = consistent_runs({n: f["arabic"] for n, f in found.items() if f["arabic"]}, total)
+    tied = set()
+    arabic = consistent_runs({n: f["arabic"] for n, f in found.items() if f["arabic"]}, total, tied)
+
+    def flag(labels):
+        if tied and notes is not None:
+            shown = ", ".join(map(str, sorted(tied)[:12])) + (", ..." if len(tied) > 12 else "")
+            unsure = sum(not labels[number].text or labels[number].status in {"pdf", "none", "duplicate"}
+                         for number in tied)
+            notes.append(f"two printed numbering sequences fit equally on {len(tied)} page"
+                         f"{'s' if len(tied) != 1 else ''} (PDF pages {shown}); {unsure} of them are cited by their "
+                         f"PDF page. Use --first-page to choose a sequence")
+        return labels
     roman = consistent_runs({n: {value: 2 for value in f["roman"]} for n, f in found.items() if f["roman"]}, total)
     roman = {number: offset for number, offset in roman.items() if number not in arabic}
     upper = Counter(text.isupper() for f in found.values() for text in f["roman"].values()).most_common(1)
@@ -179,9 +206,9 @@ def resolve(pages, overrides=None):
     usable = sum(label.status != "duplicate" for label in labels.values())
     if usable < .5 * total:
         # Mixing a few printed numbers with PDF positions would be harder to use than one consistent scheme.
-        return {page.number: Label(str(page.number), "pdf") for page in pages}, "PDF page numbers"
+        return flag({page.number: Label(str(page.number), "pdf") for page in pages}), "PDF page numbers"
     first = min(labels)
     for page in pages:
         if page.number not in labels:
             labels[page.number] = Label(f"PDF {page.number}" if page.number > first else "", "none")
-    return labels, "printed page numbers"
+    return flag(labels), "printed page numbers"

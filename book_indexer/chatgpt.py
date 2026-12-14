@@ -79,9 +79,9 @@ class Account:
             raise ValueError("Could not decrypt the saved ChatGPT account") from error
 
     def write(self, record):
-        from .cli import atomic_write
-        sealed = self.cipher.encrypt(json.dumps(record).encode()).decode("ascii")
-        atomic_write(self.path, lambda stream: stream.write(sealed), "ascii")
+        from .files import atomic_write
+        sealed = self.cipher.encrypt(json.dumps(record).encode())
+        atomic_write(self.path, lambda stream: stream.write(sealed), binary=True)
 
     def access_token(self):
         with self.lock:

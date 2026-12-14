@@ -60,6 +60,7 @@ class CommandTests(unittest.TestCase):
         self.assertLess(terms.index("Kerberos Authentication"), terms.index("lateral movement"))
         self.assertLess(terms.index("lateral movement"), terms.index("Mimikatz"))
         self.assertIn("3 books", stdout)
+        self.assertIn("password-protected books is kept in the cache", stdout)
         self.assertTrue((self.root / "cache" / "book-indexer" / "cache.sqlite3").is_file())
         again, second, _ = run(self.books, "-o", out, "--password-stdin", "-q", stdin="fixture\n")
         self.assertEqual((again, second.splitlines()[0]), (0, stdout.splitlines()[0]))
@@ -74,6 +75,47 @@ class CommandTests(unittest.TestCase):
         data = json.loads((out / "index.json").read_text(encoding="utf-8"))
         self.assertEqual([book["status"] for book in data["books"]], ["indexed", "indexed", "locked"])
         self.assertIn("Mimikatz: 1(7) | 2(47)", (out / "index.txt").read_text(encoding="utf-8").splitlines())
+
+    def test_a_source_named_like_an_output_is_refused_and_kept(self):
+        source = self.root / "index.pdf"
+        pages, numbers = course_book()
+        make_book(source, pages, numbers=numbers)
+        before = sha256(source.read_bytes()).hexdigest()
+        for arguments in ([source, "-o", self.root], [self.root / "*.pdf", "-o", self.root],
+                          [self.root, "-o", self.root], [source, "-o", self.root / "." / ".." / self.root.name]):
+            with self.subTest(arguments=arguments):
+                code, _, stderr = run(*arguments, "--no-cache")
+                self.assertEqual(code, 2)
+                self.assertIn("would replace the input", stderr)
+                self.assertEqual(sha256(source.read_bytes()).hexdigest(), before)
+        # Only the files the index would replace matter: another output name is fine.
+        code, _, stderr = run(source, "-o", self.root, "--no-cache", "--formats", "txt")
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(sha256(source.read_bytes()).hexdigest(), before)
+
+    def test_missing_input_and_failed_ocr_make_an_incomplete_index(self):
+        from book_indexer import build
+        out = self.root / "out"
+        real = build.read_book
+
+        def failing_ocr(*arguments, **options):
+            book = real(*arguments, **options)
+            book.pages[5].ocr_errors.append("OCR raster exceeds 32 megapixels")
+            return book
+
+        with patch.object(build, "read_book", side_effect=failing_ocr):
+            code, stdout, stderr = run(self.books / "Book 1.pdf", self.root / "absent.pdf", "-o", out, "--no-cache",
+                                       "--formats", "json")
+        self.assertEqual(code, 1, stderr)
+        self.assertIn("incomplete", stderr)
+        report = (out / "report.txt").read_text(encoding="utf-8")
+        self.assertIn("not found: " + str(self.root / "absent.pdf"), report)
+        self.assertIn("OCR failed on 1 page (PDF pages 6)", report)
+        data = json.loads((out / "index.json").read_text(encoding="utf-8"))
+        self.assertEqual((data["complete"], data["books"][0]["status"]), (False, "partial"))
+        with patch.object(build, "read_book", side_effect=failing_ocr):
+            self.assertEqual(run(self.books / "Book 1.pdf", "-o", out, "--no-cache", "--formats", "json")[0], 1)
+        self.assertEqual(run(self.books / "Book 1.pdf", "-o", out, "--no-cache", "--formats", "json")[0], 0)
 
     def test_single_book_options(self):
         out = self.root / "out"

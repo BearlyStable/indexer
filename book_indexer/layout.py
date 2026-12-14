@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 import re
 
+from .identifiers import identifiers
 from .words import GENERIC_HEADINGS
 
 WATERMARK = re.compile(
@@ -47,10 +48,28 @@ def running_lines(pages):
     return {identity for identity, count in seen.items() if count >= needed}
 
 
-def content_lines(book, labels):
-    """Yield (page, lines) with headers, footers, folios, stamps and overlays removed."""
+def substantive(line, listed):
+    """True for a line that names an exact lookup target or a term the reader listed."""
+    text = line.text
+    if next(identifiers(text), None):
+        return True
+    folded = text.casefold()
+    return any(re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", folded) for term in listed)
+
+
+def content_lines(book, labels, listed=()):
+    """Yield (page, lines) with headers, footers, folios, stamps and overlays removed.
+
+    listed holds the reader's own terms, casefolded. A line in the body that recurs at one height with only
+    its digits changing, such as Event ID 4611 to 4614 in the same table row on four pages, is kept when it
+    names an exact identifier or a listed term. A banner whose text repeats unchanged is still removed.
+    """
     pages = book.pages
     running = running_lines(pages)
+    needed = max(4, round(len(pages) * .3))
+    verbatim = Counter(key for page in pages for key in {
+        (" ".join(line.text.casefold().split()), round(line.box[1] / 6)) for line in page.lines})
+    listed = [" ".join(term.casefold().split()) for term in listed if term.strip()]
     edges = Counter(key for page in pages for key in {line_key(line) for line in page.lines if line.edge})
     overlays = Counter(key for page in pages for key in {
         (line.text.casefold(), round(line.box[0] / 8), round(line.box[1] / 8)) for line in page.lines})
@@ -61,7 +80,11 @@ def content_lines(book, labels):
         for line in page.lines:
             text = line.text.strip()
             key = line_key(line)
-            if WATERMARK.search(text) or (key, round(line.box[1] / 6)) in running:
+            if WATERMARK.search(text):
+                continue
+            if (key, round(line.box[1] / 6)) in running and (
+                    line.edge or verbatim[" ".join(text.casefold().split()), round(line.box[1] / 6)] >= needed
+                    or not substantive(line, listed)):
                 continue
             if line.edge:
                 if text.casefold() == label or not any(character.isalpha() for character in text):

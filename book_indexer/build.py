@@ -67,6 +67,7 @@ class BookInfo:
     labelled: int = 0
     skipped: list = field(default_factory=list)  # (PDF page, reason)
     status: str = "indexed"
+    locked: bool = False  # Read with a password.
     notes: list = field(default_factory=list)
     titles: dict = field(default_factory=dict)  # PDF page -> page title
     labels: dict = field(default_factory=dict)  # PDF page -> printed label
@@ -81,6 +82,12 @@ class Index:
     left_out: list = field(default_factory=list)  # Headings a page budget cut, strongest first.
     page_limit: int = 0  # Pages asked for, and pages the printed index takes, when a page budget was set.
     pages_used: int = 0
+    missing: list = field(default_factory=list)  # Inputs on the command line that matched no PDF.
+
+    @property
+    def complete(self):
+        """True when every input was found and every book was read in full."""
+        return not self.missing and all(book.status == "indexed" for book in self.books)
 
     @property
     def references(self):
@@ -230,9 +237,14 @@ def read_books(paths, options, say):
             info.notes.append(str(error))
             continue
         info.pages = len(book.pages)
-        if any(page.ocr_errors for page in book.pages):
+        info.locked = book.locked
+        failed = [page.number for page in book.pages if page.ocr_errors]
+        if failed:
+            # The native text of these pages is still indexed, but the build is not complete.
             info.status = "partial"
-            info.notes.append(f"OCR failed on {sum(bool(page.ocr_errors) for page in book.pages)} pages")
+            shown = ", ".join(map(str, failed[:12])) + (", ..." if len(failed) > 12 else "")
+            info.notes.append(f"OCR failed on {len(failed)} page{'s' if len(failed) != 1 else ''} (PDF pages {shown}); "
+                              f"only their selectable text was indexed")
         if book.cleaning.get("overlays") or book.cleaning.get("annotations"):
             info.notes.append(f"left license overlays on {book.cleaning.get('overlays', 0)} pages out of the index")
         blank = sum(not page.lines for page in book.pages)
@@ -261,7 +273,7 @@ def harvest_pages(books, options):
         if first:
             book_labels, info.numbering = numbering_from(first, book.pages)
         else:
-            book_labels, info.numbering = resolve(book.pages)
+            book_labels, info.numbering = resolve(book.pages, notes=info.notes)
         labels[book.number] = book_labels
         info.labelled = sum(label.status in {"printed", "inferred", "embedded"} for label in book_labels.values())
         info.labels = {number: label.text for number, label in book_labels.items()}
@@ -269,13 +281,22 @@ def harvest_pages(books, options):
         outline = defaultdict(list)
         for level, title, target in book.outline:
             outline[target].append(Unit(title, bytearray(len(title)), heading=2 if level <= 2 else 1))
-        for page, lines in content_lines(book, book_labels):
+        for page, lines in content_lines(book, book_labels, options.terms):
+            unnumbered = not book_labels[page.number].text
             if page.number in skip:
                 info.skipped.append((page.number, "left out on request"))
-            elif not book_labels[page.number].text:
+            elif unnumbered and not options.terms:
                 info.skipped.append((page.number, "before the first numbered page"))
             elif is_listing(lines):
                 info.skipped.append((page.number, "table of contents or index"))
+            elif unnumbered:
+                # Before the first printed number, such as a cover or a course overview. The page is searched
+                # only for the reader's own terms, and cited by its PDF position.
+                book_labels[page.number] = Label(f"PDF {page.number}", "none")
+                info.labels[page.number] = book_labels[page.number].text
+                info.skipped.append((page.number, "before the first numbered page, searched only for your terms"))
+                harvest.add_page((book.number, page.number), units(lines, book.body_size, vocabulary), lines,
+                                 unnumbered=True)
             else:
                 page_units = units(lines, book.body_size, vocabulary)
                 info.titles[page.number] = page_title(page_units)

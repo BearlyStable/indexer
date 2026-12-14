@@ -174,7 +174,7 @@ class Suggester:
 
     def __init__(self, provider, cache=None):
         self.provider, self.cache = provider, cache
-        self.asked = self.cached = self.added = self.strikes = 0
+        self.asked = self.failed = self.cached = self.added = self.strikes = 0
         self.failure = ""
 
     def __call__(self, text):
@@ -190,21 +190,23 @@ class Suggester:
         if self.failure:
             return []
         messages = [{"role": "system", "content": RUBRIC}, {"role": "user", "content": excerpt}]
+        self.asked += 1
         try:
             headings = on_page(parse_headings(self.provider.complete(messages, SCHEMA)), excerpt)
         except FAILURES as error:
+            self.failed += 1
             self.strikes += 1
             if self.strikes >= 3:
                 self.failure = f"{self.provider.name} stopped answering ({error}). The remaining pages were not asked."
             return []
         self.strikes = 0
-        self.asked += 1
         self.added += len(headings)
         if self.cache:
             self.cache.save_suggestion(key, headings)
         return headings
 
     def summary(self):
-        text = (f"{self.provider.name}: {self.asked} pages asked, {self.cached} answered from the cache, "
+        failed = f" ({self.failed} failed)" if self.failed else ""
+        text = (f"{self.provider.name}: {self.asked} pages asked{failed}, {self.cached} answered from the cache, "
                 f"{self.added} suggestions.")
         return f"{text} {self.failure}" if self.failure else text

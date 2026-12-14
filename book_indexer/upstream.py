@@ -57,11 +57,14 @@ def book_pages(path, passwords, *, clean, prompt):
     except ImportError as error:
         raise ValueError(f"pdf2index reads text with pypdfium2, as the original does. {EXTRA}") from error
     with pymupdf.open(path) as source:
-        if not source.is_pdf or not source.page_count:
+        if not source.is_pdf:
             raise ValueError(f"Expected a nonempty PDF: {path}")
+        # Unlock before counting pages: with encrypted object streams, counting first fails inside MuPDF.
         password = unlock_password(source, passwords, path.name, prompt=prompt)
         if password is None:
             raise ValueError(f"Could not unlock {path.name}. Supply the password through --password-stdin.")
+        if not source.page_count:
+            raise ValueError(f"Expected a nonempty PDF: {path}")
         pdf_input = path
         if clean:
             report = clean_for_index(source)

@@ -49,6 +49,11 @@ class SuggestTests(unittest.TestCase):
                     self.assertEqual(failing(PAGE + str(number)), [])
                 self.assertEqual(len(failing.provider.calls), 3)
                 self.assertIn("stopped answering", failing.summary())
+                self.assertEqual((failing.asked, failing.failed), (3, 3))
+                self.assertIn("3 pages asked (3 failed)", failing.summary())
+                once = Suggester(Model(OSError("timed out"), '{"headings": ["tide gauge"]}'))
+                self.assertEqual((once(PAGE + "a"), once(PAGE + "b")), ([], ["tide gauge"]))
+                self.assertIn("2 pages asked (1 failed)", once.summary())
             finally:
                 cache.close()
 

@@ -75,6 +75,10 @@ Useful options (`book-index --help` lists all of them):
 
 Read `report.txt` after the first run. If a book's page numbers were detected wrongly, the index is wrong, and the report is where you see it.
 
+The files are written together. If one of them is open in another program, nothing in the folder changes and the command says which file to close. Files an earlier run wrote that this run does not, such as `left-out.csv` after a build without `--pages`, are removed; other files in the folder are left alone. A book named like an output file, such as `index.pdf`, is never replaced: the command stops and asks for another `--output`.
+
+The command exits with status 1 when the index is incomplete: an input matched no PDF, a book could not be opened, or OCR failed on some pages. `report.txt` then starts with `INCOMPLETE` and names each file and PDF page, and `index.json` has `"complete": false`.
+
 ## How it chooses headings
 
 A human indexer looks for what the author treats as a subject. `book-index` reads the same signals from the PDF:
@@ -153,7 +157,7 @@ Books with selectable text need nothing extra. For scans, install Tesseract (`su
 
 ## Locked PDFs
 
-You are asked for the password once, and it is tried on the other books too. In scripts, use `--password-stdin`, or `--no-prompt` to skip locked books. Passwords are never written to disk.
+You are asked for the password once, and it is tried on the other books too. In scripts, use `--password-stdin`, or `--no-prompt` to skip locked books. Passwords are never written to disk, but the text read from the pages is kept in the cache so a second build is fast. Build with `--no-cache` to keep none, or run `book-index --clear-cache` to delete it.
 
 ## How good is it?
 
@@ -194,6 +198,9 @@ Matching an author's index measures one thing. Another is whether the heading yo
 [{"id": "Q1", "text": "Which port does HTTPS use? 80, 443 or 8080", "pages": ["1:58", "2:7-9"]},
  {"id": "Q2", "text": "A question that no book answers"}]
 ```
+
+Copy labels such as `1:A-3` and `1:PDF 12` directly into `pages`. Use `1:3-12` for pages 3 through 12
+and `1:=3-12` for the single printed label `3-12`. The `=` prefix keeps the label exact even with `--window`.
 
 ```sh
 python scripts/lookup_eval.py out/index.json questions.json

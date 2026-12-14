@@ -1,17 +1,22 @@
 """Write the index: a print-ready PDF, an editable Word file, plain text, HTML, CSV and JSON."""
 
 from collections import Counter
+from contextlib import suppress
 import csv
 from html import escape
 from io import BytesIO
 import json
+import os
+from pathlib import Path
 import re
+import shutil
+from tempfile import mkdtemp
 from xml.etree import ElementTree as ET
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pymupdf
 
-from .files import atomic_write
+from .files import atomic_write, collisions, directory_lock
 from .ordering import section
 from .terms import TIERS
 
@@ -23,15 +28,22 @@ ET.register_namespace("w", W)
 
 # -- references ---------------------------------------------------------------------------------
 
-def page_runs(refs):
+def page_runs(refs, emphasis=True):
     """Collapse three or more consecutive numbered pages into a range: [(text, primary), ...]."""
     runs, group = [], []
 
     def flush():
-        if len(group) >= 3:
-            runs.append((f"{group[0].label}-{group[-1].label}", any(ref.primary for ref in group)))
-        else:
-            runs.extend((ref.label, ref.primary) for ref in group)
+        # A range is bold only when every page in it is: 3, 4-6 keeps page 3 apart from bold 4-6. Without
+        # emphasis, as in plain text, the pages run together.
+        start = 0
+        for end in range(1, len(group) + 1):
+            if end == len(group) or (emphasis and group[end].primary != group[start].primary):
+                part = group[start:end]
+                if len(part) >= 3:
+                    runs.append((f"{part[0].label}-{part[-1].label}", emphasis and part[0].primary))
+                else:
+                    runs.extend((ref.label, emphasis and ref.primary) for ref in part)
+                start = end
         group.clear()
 
     for ref in refs:
@@ -43,12 +55,12 @@ def page_runs(refs):
             group.append(ref)
         else:
             flush()
-            runs.append((ref.label, ref.primary))
+            runs.append((ref.label, emphasis and ref.primary))
     flush()
     return runs
 
 
-def reference_parts(entry, single):
+def reference_parts(entry, single, emphasis=True):
     """The references as [(text, bold), ...]: '4, 9' for one book, '1(4, 9) | 2(7)' for several."""
     books = {}
     for ref in entry.refs:
@@ -59,7 +71,7 @@ def reference_parts(entry, single):
             parts.append((" | ", False))
         if not single:
             parts.append((f"{book}(", False))
-        for index, (text, primary) in enumerate(page_runs(refs)):
+        for index, (text, primary) in enumerate(page_runs(refs, emphasis)):
             if index:
                 parts.append((", ", False))
             parts.append((text, primary))
@@ -74,7 +86,7 @@ def marked(entry, single, escaper=escape):
 
 
 def reference_text(entry, single):
-    return "".join(text for text, _ in reference_parts(entry, single))
+    return "".join(text for text, _ in reference_parts(entry, single, emphasis=False))
 
 
 def sections(index):
@@ -113,6 +125,21 @@ def indexed_books(index):
     return [book for book in index.books if book.indexed]
 
 
+def scheme_line(numbering):
+    """How a book's pages are numbered, as the legend says it."""
+    if numbering == "PDF page numbers":
+        return "Page numbers count the pages of the PDF file."
+    if numbering.startswith("page 1 is PDF page "):
+        return f"Page numbers count {numbering.removeprefix('page 1 is ')} as page 1."
+    return "Page numbers are the ones printed in the books."
+
+
+def key_title(index, book):
+    """A book's line in the key. When the books are numbered differently, it says how this one is."""
+    mixed = len({other.numbering for other in indexed_books(index)}) > 1
+    return f"{book.title} ({book.numbering})" if mixed else book.title
+
+
 def legend(index):
     """The lines under the title that say how to read a reference."""
     books = indexed_books(index)
@@ -120,12 +147,12 @@ def legend(index):
     if len(books) > 1:
         lines.append("A reference reads book(pages): 2(41, 57) is pages 41 and 57 of book 2.")
     numbering = {book.numbering for book in books}
-    if numbering == {"PDF page numbers"}:
-        lines.append("Page numbers count the pages of the PDF file.")
+    if len(numbering) == 1:
+        lines.append(scheme_line(numbering.pop()))
     else:
-        lines.append("Page numbers are the ones printed in the books.")
-        if any(ref.label.startswith("PDF ") for entry in index.entries for ref in entry.refs):
-            lines.append("PDF 12 is the twelfth page of the file, used where a page carries no printed number.")
+        lines.append("The key below says how the pages of each book are numbered.")
+    if any(ref.label.startswith("PDF ") for entry in index.entries for ref in entry.refs):
+        lines.append("PDF 12 is the twelfth page of the file, used where a page carries no reliable printed number.")
     if any(ref.primary for entry in index.entries for ref in entry.refs):
         lines.append("Bold marks the page where a term is introduced or treated at length.")
     return lines
@@ -163,6 +190,8 @@ def write_json(stream, index, title):
     json.dump({
         "title": title,
         "detail": index.detail,
+        "complete": index.complete,
+        "missing": index.missing,
         "books": [dict(number=book.number, title=book.title, file=book.path.name, pages=book.pages,
                        indexed_pages=book.indexed, numbering=book.numbering, status=book.status, notes=book.notes)
                   for book in index.books],
@@ -180,6 +209,10 @@ def write_report(stream, index, written=(), messages=()):
         stream.write(f"page budget: {index.page_limit} pages asked, {index.pages_used} used")
         stream.write(f"; {len(index.left_out)} headings left out (see left-out.csv)\n" if index.left_out
                      else "; everything the books support fits, nothing left out\n")
+    if not index.complete:
+        stream.write("INCOMPLETE: some books or pages could not be read; see below\n")
+    for name in index.missing:
+        stream.write(f"not found: {name}\n")
     stream.write("\n")
     for book in index.books:
         stream.write(f"Book {book.number}: {book.title} ({book.path.name})\n")
@@ -272,7 +305,7 @@ def write_html(stream, index, title, letter_pages=False):
         out(f'<p class="note">{escape(line)}</p>\n')
     if not single:
         for book in indexed_books(index):
-            out(f'<p class="note"><b>{book.number}</b> — {escape(book.title)}</p>\n')
+            out(f'<p class="note"><b>{book.number}</b> — {escape(key_title(index, book))}</p>\n')
     for position, (letter, entries) in enumerate(groups):
         out(f'<section id="s{position}"><h2>{escape(letter)}</h2><div class="entries">\n')
         for entry, shown, nested in entries:
@@ -303,7 +336,8 @@ def pdf_stories(index, title, font_size, letter_pages=False):
     html = [f"<h1>{escape(title)}</h1>"]
     html.extend(f'<p class="n">{escape(line)}</p>' for line in legend(index))
     if not single:
-        html.extend(f'<p class="n"><b>{book.number}</b> — {escape(book.title)}</p>' for book in indexed_books(index))
+        html.extend(f'<p class="n"><b>{book.number}</b> — {escape(key_title(index, book))}</p>'
+                    for book in indexed_books(index))
     parts, terms, letters = [], [], []
     for letter, entries in rows(index):
         if letter_pages and terms:
@@ -438,7 +472,7 @@ def write_docx(path, index, title, *, paper="a4", columns=2, font_size=9.0, lett
         paragraph(body, line, size)
     if not single:
         for book in indexed_books(index):
-            paragraph(body, [(str(book.number), True), (f" — {book.title}", False)], size)
+            paragraph(body, [(str(book.number), True), (f" — {key_title(index, book)}", False)], size)
     for position, (letter, entries) in enumerate(rows(index)):
         paragraph(body, [(letter, True)], size + 6, keep_next=True, page_break=letter_pages and position > 0,
                   after=40)
@@ -484,39 +518,92 @@ def write_docx(path, index, title, *, paper="a4", columns=2, font_size=9.0, lett
 
 # -- everything ---------------------------------------------------------------------------------
 
-def write_pdf_atomically(path, index, title, **layout):
-    temporary = path.with_name(".index.pdf.part")
+OWNED = re.compile(r"index\.(?:pdf|docx|txt|html|csv|json)|left-out\.csv|report\.txt")
+
+
+def output_names(formats=FORMATS, left_out=True):
+    """File names a run writes, in the order it writes them."""
+    names = [f"index.{kind}" for kind in FORMATS if kind in formats]
+    return [*names, *(["left-out.csv"] if left_out else []), "report.txt"]
+
+
+def previous_names(directory):
+    """Files the last complete run in directory published, as its report lists them.
+
+    Only the names this program writes are trusted, so nothing else in the folder is ever removed.
+    """
     try:
-        write_pdf(temporary, index, title, **layout)
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
+        text = (directory / "report.txt").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    _, found, listed = text.rpartition("\nFiles:\n")
+    names = [re.split(r"[\\/]", line.strip())[-1] for line in listed.splitlines()] if found else []
+    return [name for name in names if OWNED.fullmatch(name)]
+
+
+def publish(stage, directory, names, retire):
+    """Move the staged files into directory all at once.
+
+    Existing files are moved aside first. If one of them cannot be moved, because another program holds it
+    open, everything is put back and nothing in directory changes.
+    """
+    aside = stage / "previous"
+    aside.mkdir()
+    moved, placed = [], []
+    try:
+        for name in dict.fromkeys([*names, *retire]):
+            if (directory / name).exists():
+                try:
+                    os.replace(directory / name, aside / name)
+                except OSError as error:
+                    raise OSError(f"Could not replace {directory / name}: {error.strerror or error}. Close it in "
+                                  f"other programs and run again; the previous index was left as it was.") from None
+                moved.append(name)
+        for name in names:
+            os.replace(stage / name, directory / name)
+            placed.append(name)
+    except BaseException:
+        for name in placed:
+            with suppress(OSError):
+                os.replace(directory / name, stage / name)
+        for name in moved:
+            with suppress(OSError):
+                os.replace(aside / name, directory / name)
+        raise
 
 
 def write_all(directory, index, title="Index", *, formats=FORMATS, paper="a4", columns=2, font_size=9.0,
-              letter_pages=False, messages=()):
-    """Write the chosen formats and a report into directory. Returns the paths written."""
+              letter_pages=False, messages=(), protect=()):
+    """Write the chosen formats and a report into directory. Returns the paths written.
+
+    Files are written to a private folder first and published together, so directory holds either the
+    previous complete index or this one. Files the previous run wrote and this one does not are removed.
+    A destination that is one of the protect paths, such as an input book, stops the run before any writing.
+    """
     directory.mkdir(parents=True, exist_ok=True)
-    written = []
-    writers = {
-        "pdf": lambda path: write_pdf_atomically(path, index, title, paper=paper, columns=columns,
-                                                 font_size=font_size, letter_pages=letter_pages),
-        "docx": lambda path: write_docx(path, index, title, paper=paper, columns=columns, font_size=font_size,
-                                        letter_pages=letter_pages),
-        "txt": lambda path: atomic_write(path, lambda stream: write_text(stream, index)),
-        "html": lambda path: atomic_write(path, lambda stream: write_html(stream, index, title, letter_pages)),
-        "csv": lambda path: atomic_write(path, lambda stream: write_csv(stream, index)),
-        "json": lambda path: atomic_write(path, lambda stream: write_json(stream, index, title)),
-    }
-    for kind in FORMATS:
-        if kind in formats:
-            path = directory / f"index.{kind}"
-            writers[kind](path)
-            written.append(path)
-    if index.left_out:
-        path = directory / "left-out.csv"
-        atomic_write(path, lambda stream: write_left_out(stream, index))
-        written.append(path)
-    report = directory / "report.txt"
-    atomic_write(report, lambda stream: write_report(stream, index, written, messages))
-    return [*written, report]
+    names = output_names(formats, bool(index.left_out))
+    with directory_lock(directory):
+        retire = [name for name in previous_names(directory) if name not in names]
+        clashes = collisions([directory / name for name in [*names, *retire]], protect)
+        if clashes:
+            raise ValueError(f"Writing the index would replace the input {clashes[0]}. Choose another --output.")
+        stage = Path(mkdtemp(prefix=".book-index-stage-", dir=directory))
+        try:
+            layout = dict(paper=paper, columns=columns, font_size=font_size, letter_pages=letter_pages)
+            writers = {
+                "pdf": lambda path: write_pdf(path, index, title, **layout),
+                "docx": lambda path: write_docx(path, index, title, **layout),
+                "txt": lambda path: atomic_write(path, lambda stream: write_text(stream, index)),
+                "html": lambda path: atomic_write(path, lambda stream: write_html(stream, index, title, letter_pages)),
+                "csv": lambda path: atomic_write(path, lambda stream: write_csv(stream, index)),
+                "json": lambda path: atomic_write(path, lambda stream: write_json(stream, index, title)),
+                "left-out.csv": lambda path: atomic_write(path, lambda stream: write_left_out(stream, index)),
+            }
+            written = [directory / name for name in names]
+            for name in names[:-1]:
+                writers[name.removeprefix("index.")](stage / name)
+            atomic_write(stage / names[-1], lambda stream: write_report(stream, index, written, messages))
+            publish(stage, directory, names, retire)
+        finally:
+            shutil.rmtree(stage, ignore_errors=True)
+    return written

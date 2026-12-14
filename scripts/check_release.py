@@ -13,6 +13,7 @@ SOURCE_FILES = {
     "PKG-INFO", "README.md", "CHANGELOG.md", "CONTRIBUTING.md", "ROADMAP.md", "MANIFEST.in", "pyproject.toml",
     "setup.cfg",
 }
+EVALUATORS = {"gold_eval.py", "lookup_eval.py"}
 METADATA = {"PKG-INFO", "SOURCES.txt", "dependency_links.txt", "entry_points.txt",
             "requires.txt", "top_level.txt", "METADATA", "WHEEL", "RECORD"}
 
@@ -28,7 +29,7 @@ def allowed(parts, *, source):
     if source and directory == "tests":
         return re.fullmatch(r"(?:test_[a-z_]+|support|__init__)\.py", name) is not None
     if source and directory == "scripts":
-        return name == "gold_eval.py"
+        return name in EVALUATORS
     metadata = directory == "book_indexer.egg-info" if source else (
         re.fullmatch(r"book_indexer-[\w.]+\.dist-info", directory) is not None
     )
@@ -48,12 +49,17 @@ def check(directory, tag):
             if not item.is_dir() and not allowed(PurePosixPath(item.filename).parts, source=False):
                 raise SystemExit(f"Unexpected wheel member: {item.filename}")
     with tarfile.open(source, "r:gz") as archive:
+        missing = EVALUATORS.copy()
         for item in archive:
             parts = PurePosixPath(item.name).parts
             if item.isdir():
                 continue
             if not item.isfile() or parts[:1] != (f"book_indexer-{version}",) or not allowed(parts[1:], source=True):
                 raise SystemExit(f"Unexpected source archive member: {item.name}")
+            if parts[1] == "scripts":
+                missing.discard(parts[2])
+        if missing:
+            raise SystemExit(f"Missing source archive scripts: {', '.join(sorted(missing))}")
     checksums = []
     for path in (wheel, source):
         with path.open("rb") as stream:

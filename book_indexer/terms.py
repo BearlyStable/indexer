@@ -542,9 +542,14 @@ class Harvest:
         self.ignored_terms = list(ignored)
         self.suggestions = defaultdict(list)  # page id -> terms proposed by a model
         self.front = set()  # Page ids of front matter: cited, but no evidence for what the book is about.
+        self.unnumbered = []  # Pages before the first printed number: searched only for the reader's own terms.
         self.page_count = 0
 
-    def add_page(self, page_id, units, lines, front=False):
+    def add_page(self, page_id, units, lines, front=False, unnumbered=False):
+        if unnumbered:
+            # A cover or a title page says little about the subjects and would only add its own words.
+            self.unnumbered.append((page_id, [tokenize(unit, self.intern) for unit in units], lines))
+            return
         self.pages.append((page_id, [tokenize(unit, self.intern) for unit in units], lines))
         self.page_count += 1
         if front:
@@ -574,7 +579,7 @@ class Harvest:
     def _prepare(self):
         """Read the books once: the evidence for every candidate, and the terms the reader listed or ignored."""
         vocabulary, names = self.vocabulary()
-        for _, texts, _ in self.pages:
+        for _, texts, _ in (*self.pages, *self.unnumbered):
             prepare_keys(texts, vocabulary, names)
         gathered = self._gather_evidence(vocabulary)
         user, ignored, suggested = self._outside_terms(vocabulary)
@@ -734,6 +739,15 @@ class Harvest:
                 term.tf += 1
                 term.bits |= E_EXACT
                 term.surfaces[heading] += 3
+        own = set((listed or {}).values())
+        for page_id, texts, _ in self.unnumbered:
+            for text in texts:
+                for key, bits, _, _ in occurrences(text, listed or {}):
+                    if key in own and key in terms:
+                        record = terms[key].pages.setdefault(page_id, PageEvidence())
+                        record.count += 1
+                        record.alone += 1
+                        record.bits |= bits
         return terms, artifacts
 
     @staticmethod

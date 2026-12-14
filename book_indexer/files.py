@@ -1,10 +1,13 @@
 """Find the PDFs named on the command line and write results without leaving half-written files."""
 
+from contextlib import contextmanager
 from glob import glob
+from hashlib import sha256
 import os
 from pathlib import Path
 import re
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, gettempdir
+from time import monotonic, sleep
 
 
 def natural(name):
@@ -33,6 +36,56 @@ def collect_pdfs(patterns):
                 seen.add(key)
                 books.append(match)
     return books, missing
+
+
+def same_file(first, second):
+    """True when two paths name one file, through links, case or Windows short names."""
+    try:
+        return os.path.samefile(first, second)
+    except OSError:
+        return os.path.normcase(os.path.abspath(first)) == os.path.normcase(os.path.abspath(second))
+
+
+def collisions(destinations, sources):
+    """The destinations that would overwrite one of the sources."""
+    return [path for path in destinations if any(same_file(path, source) for source in sources)]
+
+
+@contextmanager
+def directory_lock(directory, wait=300.0):
+    """Hold an exclusive lock on directory, so two runs never publish into it at once.
+
+    The operating system drops the lock when the process ends, so a crash leaves nothing to clean up.
+    """
+    # The lock lives in the temporary folder, so the output folder holds only the index files.
+    key = sha256(os.path.normcase(str(Path(directory).resolve())).encode()).hexdigest()[:24]
+    path = Path(gettempdir()) / f"book-index-{key}.lock"
+    with open(path, "a+b") as stream:
+        deadline = monotonic() + wait
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    stream.seek(0)
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if monotonic() > deadline:
+                    raise OSError(f"Another book-index run is still writing to {directory}") from None
+                sleep(.2)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                import msvcrt
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
 def atomic_write(path, writer, *, binary=False):

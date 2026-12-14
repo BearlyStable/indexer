@@ -11,9 +11,10 @@ them, and it reports, for each question:
     python scripts/lookup_eval.py out/index.json questions.json
 
 The questions file is JSON, a list of objects. "text" is what a reader sees (the question and its
-options), "pages" says where the answer is. A page is BOOK:PAGE or BOOK:FIRST-LAST, where BOOK is the
-number the index gives the book and PAGE is the printed page label. BOOK: can be left out for the first
-book. Questions without pages are counted and skipped.
+options), "pages" says where the answer is. Use the book number and the exported label, as in 1:A-3
+or 1:PDF 12. Two numbers joined by a dash form an inclusive range (1:3-12). Prefix a label with =
+to match it literally, even within --window (1:=3-12). BOOK: can be left out for the first book.
+Questions without pages are counted and skipped.
 
     [{"id": "Q1", "text": "Which port does HTTPS use? 80, 443, 8080", "pages": ["1:58", "2:7-9"]},
      {"id": "Q2", "text": "...", "pages": "3:135, 3:140"},
@@ -34,6 +35,11 @@ import re
 import sys
 
 MIN_FORM = 3  # Characters a heading form needs before it can match; shorter ones would match anywhere.
+PAGE_SPEC = re.compile(
+    r"(?:(?P<book>\d+)\s*:\s*)?"
+    r"(?:(?P<first>\d+)\s*[-–]\s*(?P<last>\d+)"
+    r"|(?P<label>=.+|PDF \d+|[^\s:=–-]+(?:[-–][^\s:–-]+)*))"
+)
 
 
 def tokens(text):
@@ -54,16 +60,17 @@ def forms(heading):
 
 
 def parse_pages(spec, default_book=1):
-    """Pages as (book, first, last) with labels as text. Raises ValueError for text it cannot read."""
+    """Return (book, first, last) spans, keeping any literal '=' prefix for expand()."""
     if isinstance(spec, str):
         spec = [part for part in re.split(r"[;,]\s*", spec) if part.strip()]
     spans = []
     for item in spec:
-        match = re.fullmatch(r"\s*(?:(\d+)\s*:\s*)?([^\s:\-–]+)(?:\s*[-–]\s*([^\s:\-–]+))?\s*", str(item))
+        match = PAGE_SPEC.fullmatch(str(item).strip())
         if not match:
-            raise ValueError(f"cannot read the page {item!r}; write BOOK:PAGE or BOOK:FIRST-LAST")
-        book, first, last = match.groups()
-        spans.append((int(book) if book else default_book, first, last))
+            raise ValueError(f"cannot read the page {item!r}. Use a label (1:A-3 or 1:PDF 12), "
+                             "a numeric range (1:3-12), or an exact label (1:=3-12).")
+        book = int(match["book"]) if match["book"] else default_book
+        spans.append((book, match["label"] or match["first"], match["last"]))
     return spans
 
 
@@ -71,7 +78,9 @@ def expand(spans, window=0):
     """Every (book, label) a list of spans covers, widened by window pages on each side for numbers."""
     pages = set()
     for book, first, last in spans:
-        if first.isdigit() and (last is None or last.isdigit()):
+        if first.startswith("="):
+            pages.add((book, first[1:]))
+        elif first.isdecimal() and (last is None or last.isdecimal()):
             low, high = int(first), int(last if last is not None else first)
             if high < low:
                 raise ValueError(f"the page range {first}-{last} runs backwards")
@@ -179,7 +188,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("index", type=Path, nargs="+", help="index.json files written by book-index")
-    parser.add_argument("questions", type=Path, help="JSON file: questions with their answer pages")
+    parser.add_argument("questions", type=Path, help="JSON questions with answer pages such as 1:A-3, 1:PDF 12, "
+                        "1:3-12 (numeric range), or 1:=3-12 (exact label)")
     parser.add_argument("--window", type=int, default=2, metavar="N",
                         help="also score pages within N of the answer pages (default 2; 0 for exact pages only)")
     parser.add_argument("--lenient", action="store_true",

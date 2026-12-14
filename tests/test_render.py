@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -11,6 +12,7 @@ import pymupdf
 
 from book_indexer.build import BookInfo, Entry, Index, Ref
 from book_indexer.ordering import section, sort_key
+from book_indexer import render
 from book_indexer.render import count_pages, page_runs, reference_text, rows, write_all, write_pdf, write_text
 
 
@@ -33,7 +35,13 @@ def sample(books=2):
 
 class ReferenceTests(unittest.TestCase):
     def test_three_consecutive_pages_become_a_range(self):
-        self.assertEqual(page_runs(refs(1, 4, 5, 6, 9, primary=("5",))), [("4-6", True), ("9", False)])
+        self.assertEqual(page_runs(refs(1, 4, 5, 6, 9)), [("4-6", False), ("9", False)])
+        self.assertEqual(page_runs(refs(1, 4, 5, 6, 9, primary=("4", "5", "6"))), [("4-6", True), ("9", False)])
+
+    def test_bold_never_spreads_over_pages_that_are_not_bold(self):
+        self.assertEqual(page_runs(refs(1, 1, 2, 3, primary=("2",))), [("1", False), ("2", True), ("3", False)])
+        self.assertEqual(page_runs(refs(1, 1, 2, 3, 4, 5, 6, primary=("4", "5", "6"))),
+                         [("1-3", False), ("4-6", True)])
         self.assertEqual(page_runs(refs(1, 4, 5, 9)), [("4", False), ("5", False), ("9", False)])
 
     def test_chapter_style_numbers_are_never_ranged(self):
@@ -86,6 +94,75 @@ class PageCountTests(unittest.TestCase):
         with TemporaryDirectory() as root:
             written = write_all(Path(root), sample(1), formats=["txt"])
             self.assertNotIn("left-out.csv", [path.name for path in written])
+
+
+class LegendTests(unittest.TestCase):
+    def test_the_key_says_how_each_book_is_numbered_when_they_differ(self):
+        from book_indexer.render import key_title, legend
+        shown = sample(2)
+        self.assertIn("Page numbers are the ones printed in the books.", legend(shown))
+        self.assertEqual(key_title(shown, shown.books[0]), "Book <1>")
+        shown.books[1].numbering = "PDF page numbers"
+        lines = legend(shown)
+        self.assertNotIn("Page numbers are the ones printed in the books.", lines)
+        self.assertIn("The key below says how the pages of each book are numbered.", lines)
+        self.assertEqual([key_title(shown, book) for book in shown.books],
+                         ["Book <1> (printed page numbers)", "Book <2> (PDF page numbers)"])
+        for book in shown.books:
+            book.numbering = "page 1 is PDF page 3"
+        self.assertIn("Page numbers count PDF page 3 as page 1.", legend(shown))
+
+class PublishTests(unittest.TestCase):
+    def test_an_input_named_like_an_output_is_never_replaced(self):
+        with TemporaryDirectory() as root:
+            source = Path(root) / "index.pdf"
+            source.write_bytes(b"%PDF-1.7 the reader's book")
+            with self.assertRaisesRegex(ValueError, "would replace the input"):
+                write_all(Path(root), sample(1), protect=[source])
+            self.assertEqual(source.read_bytes(), b"%PDF-1.7 the reader's book")
+            self.assertEqual(sorted(path.name for path in Path(root).iterdir() if not path.name.startswith(".")),
+                             ["index.pdf"])
+
+    def test_a_file_held_open_leaves_the_previous_index_whole(self):
+        with TemporaryDirectory() as root:
+            root = Path(root)
+            write_all(root, sample(1), formats=["docx", "txt", "json"])
+            before = {path.name: path.read_bytes() for path in root.iterdir() if not path.name.startswith(".")}
+            real = render.os.replace
+
+            def locked(source, target):
+                if Path(source) == root / "index.docx":
+                    raise PermissionError(13, "The process cannot access the file")
+                return real(source, target)
+
+            with patch.object(render.os, "replace", side_effect=locked), \
+                    self.assertRaisesRegex(OSError, "Close it in other programs"):
+                write_all(root, sample(2), formats=["pdf", "docx", "txt", "json"])
+            after = {path.name: path.read_bytes() for path in root.iterdir() if not path.name.startswith(".")}
+            self.assertEqual(after, before)
+            self.assertEqual([path.name for path in root.iterdir() if path.name.startswith(".book-index-stage-")], [])
+
+    def test_two_runs_never_publish_into_one_folder_at_once(self):
+        from book_indexer.files import directory_lock
+        with TemporaryDirectory() as root, directory_lock(Path(root)):
+            with self.assertRaisesRegex(OSError, "still writing"), directory_lock(Path(root), wait=.3):
+                pass
+            with directory_lock(Path(root) / "elsewhere", wait=.3):
+                pass
+
+    def test_files_the_previous_run_wrote_and_this_one_does_not_are_removed(self):
+        shown = sample(1)
+        cut = shown.entries.pop()
+        shown.left_out, shown.page_limit, shown.pages_used = [cut], 1, 1
+        with TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "notes.txt").write_text("mine", encoding="utf-8")
+            write_all(root, shown, formats=["txt", "json"])
+            self.assertTrue((root / "left-out.csv").exists())
+            written = write_all(root, sample(1), formats=["txt"])
+            self.assertEqual(sorted(path.name for path in root.iterdir() if not path.name.startswith(".")),
+                             ["index.txt", "notes.txt", "report.txt"])
+            self.assertEqual([path.name for path in written], ["index.txt", "report.txt"])
 
 
 class LetterPageTests(unittest.TestCase):
@@ -162,7 +239,8 @@ class FileTests(unittest.TestCase):
         with TemporaryDirectory() as root:
             written = write_all(Path(root), sample(1), formats=["txt"])
             self.assertEqual([path.name for path in written], ["index.txt", "report.txt"])
-            self.assertEqual(sorted(path.name for path in Path(root).iterdir()), ["index.txt", "report.txt"])
+            self.assertEqual(sorted(path.name for path in Path(root).iterdir() if not path.name.startswith(".")),
+                             ["index.txt", "report.txt"])
 
 
 if __name__ == "__main__":
