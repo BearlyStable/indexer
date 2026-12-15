@@ -148,9 +148,9 @@ At the page count of each level, the strongest headings beat the level itself, b
 
 | Book | Pages | `--detail compact` / `standard` | `--pages` at the same size |
 | --- | --- | ---: | ---: |
-| Think Python | 5 / 7 | 53% / 61% | 54% / 62% |
-| The Linux Command Line | 10 / 14 | 51% / 61% | 55% / 63% |
-| Pro Git | 8 / 12 | 55% / 63% | 60% / 66% |
+| Think Python | 8 / 10 | 56% / 65% | 58% / 66% |
+| The Linux Command Line | 15 / 21 | 52% / 61% | 53% / 63% |
+| Pro Git | 12 / 18 | 56% / 64% | 60% / 65% |
 
 `--refs N` sets how many pages one heading may cite: 6 with `--detail compact`, 10 by default, 16 with `--detail full`. Pages where the book sets a term apart (a title, a definition, bold type) can bring a heading to twice that, and the terms in your `--terms` file and exact lookups cite every page. With a page limit the number is a trade: a lower one fits a few more headings in the same pages, a higher one gives each heading more places to land on. On the three public books the default scored best at equal page counts (the author's pages cited: 57% with 4, 59% with 8, 60% with 10, 58% with 16). On question lookups in slide-style books a higher number found the answer page more often. Leave it alone unless you know which way you want to lean.
 
@@ -189,24 +189,24 @@ Measured, not guessed. Three freely available books come with an index made by t
 
 | Book (terms in the author's index) | Tool and setting | Headings written | Author's terms found |
 | --- | --- | ---: | ---: |
-| Think Python, 2nd ed. (678) | `book-index --detail compact` | 602 | 53% |
-| | `book-index` | 812 | 61% |
-| | `book-index --detail full` | 1,586 | 70% |
-| | `book-index --ai claude` | 1,171 | 71% |
+| Think Python, 2nd ed. (678) | `book-index --detail compact` | 624 | 56% |
+| | `book-index` | 861 | 65% |
+| | `book-index --detail full` | 1,586 | 72% |
+| | `book-index --ai claude`, earlier version | 1,171 | 71% |
 | | version 0.1 of this project, focused / broad | 361 / 2,671 | 15% / 42% |
 | | original pdf2index, text strategies | 283 | 2% |
-| The Linux Command Line, fifth internet edition (659) | `book-index --detail compact` | 1,145 | 51% |
-| | `book-index` | 1,657 | 61% |
-| | `book-index --detail full` | 3,411 | 72% |
+| The Linux Command Line, fifth internet edition (659) | `book-index --detail compact` | 1,152 | 52% |
+| | `book-index` | 1,662 | 61% |
+| | `book-index --detail full` | 3,393 | 72% |
 | | version 0.1, focused / broad | 721 / 4,664 | 13% / 50% |
 | | original pdf2index, text strategies | 1,017 | 10% |
-| Pro Git, version 2.1 (103) | `book-index --detail compact` | 932 | 55% |
-| | `book-index` | 1,426 | 63% |
-| | `book-index --detail full` | 3,165 | 66% |
+| Pro Git, version 2.1 (103) | `book-index --detail compact` | 931 | 56% |
+| | `book-index` | 1,425 | 64% |
+| | `book-index --detail full` | 3,152 | 66% |
 | | version 0.1, focused / broad | 939 / 4,426 | 30% / 66% |
 | | original pdf2index, text strategies | 923 | 10% |
 
-The `--ai claude` row was measured on Think Python only. A language model may know that book and its index, so treat it as an upper bound. The original pdf2index was measured with its three text strategies only. Its two KeyBERT strategies add up to 20 keywords per page and were not run for this table.
+Headings written counts main headings. The sub-entries under them are extra lines: at the default level 304, 848 and 815 more on these three books. The `--ai claude` row was measured on Think Python only, with an earlier version of this project, and has not been repeated because that sends the book's text to a service. The default levels have improved since, and `--detail full` now finds as many terms without a model. A language model may know that book and its index, so treat that row as an upper bound for its version. The original pdf2index was measured with its three text strategies only. Its two KeyBERT strategies add up to 20 keywords per page and were not run for this table.
 
 To repeat a measurement:
 

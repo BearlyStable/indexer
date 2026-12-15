@@ -2,7 +2,7 @@
 
 ## Where the project stands
 
-Version 0.2 does one thing: `book-index` turns PDF books into a printable back-of-book index that cites printed page numbers. Against the indexes that three authors made for their own books, the default setting finds 60 to 63 percent of the authors' terms on the right page. The README has the table and the method.
+Version 0.2 does one thing: `book-index` turns PDF books into a printable back-of-book index that cites printed page numbers. Against the indexes that three authors made for their own books, the default setting finds 61 to 65 percent of the authors' terms on the right page. The README has the table and the method.
 
 **Fixed, 14 December 2026.** A build could overwrite a source book named `index.pdf` when its folder was also the output folder. Every finding of the Windows review below is now fixed and covered by a regression test; see [the status after the fixes](#status-after-the-fixes).
 
@@ -18,7 +18,7 @@ Version 0.2 does one thing: `book-index` turns PDF books into a printable back-o
 - **Contents and index pages** are told apart from command output: a dotted leader only counts when a page label follows it, and the page numbers must differ from line to line. Eight real pages in two sets had been dropped before; none are now, and the three public books skip the same pages as before.
 - **Simulated exam lookups** (`scripts/lookup_eval.py`, pages opened). On two sets of practice questions for two sets of eight slide-style books (110 and 148 questions with answer pages), a reader following the default index opens the answer page first for 35 and 33 percent, within three pages for 48 and 45 percent, and never reaches it for 6 and 8 questions. Before sub-entries and the new bold rule the same index reached 27 and 26 percent first and 40 percent within three; the saved output of the original pdf2index reached 17 and 28 percent on the first set. The changes were tuned on these two sets, so each was kept only when the three public books did not get worse on the authors' indexes; Pro Git improved from 52 to 56 percent with the author's page among the first three tried. The remaining first-page misses are mostly questions whose words are not on the answer page (a screenshot, a registry path, a paraphrase) or whose most specific heading is a generic word. Answer pages were labelled by hand or by a model from the page text, so treat a few points as noise.
 - **Lookups by question** (`scripts/lookup_eval.py`). On 69 practice questions with answer pages in one set of eight slide-style books, every answer page is cited. A heading that occurs in the question leads to it for 94 percent of them at the default setting and 99 percent with `--detail full`, within two pages. The page keys were partly hand-made and several were wrong, and a heading in a wrong option counts as a match, so read this as a rough guide.
-- **Model suggestions** (`--ai claude`) raised the score on Think Python from 60 to 71 percent. One book only, and a model may know it, so this is an upper bound.
+- **Model suggestions** (`--ai claude`) raised the score on Think Python from 60 to 71 percent, measured on an earlier version and not repeated. The default is now 65 percent and `--detail full` 72 without a model. One book only, and a model may know it, so this is an upper bound for that version.
 
 ## Not yet verified
 
