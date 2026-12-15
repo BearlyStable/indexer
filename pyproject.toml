@@ -14,6 +14,7 @@ dependencies = ["PyMuPDF>=1.26,<2"]
 [project.optional-dependencies]
 pdf2index = ["pypdfium2>=4,<6", "keybert>=0.8,<1", "sentence-transformers>=3,<6"]
 chatgpt = ["keyring>=25", "PyJWT[crypto]>=2.10,<3", "filelock>=3.15", "openai>=2,<3"]
+words = ["wordfreq>=3,<4"]
 
 [project.urls]
 Repository = "https://github.com/BearlyStable/indexer"

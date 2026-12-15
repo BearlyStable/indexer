@@ -7,8 +7,10 @@ coming back to is a subject. Everything else is the prose around it.
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+import math
 import re
 
+from . import lexicon, rarity
 from .identifiers import event_table_rows, identifiers, wrapped_identifiers
 from .layout import covered
 from .reading import (ARTICLES, CAPF, E_ACRONYM, E_AI, E_BOLD, E_CODE, E_COMMAND, E_DEFINED, E_EXACT, E_HEAD, E_IDENT,
@@ -24,12 +26,16 @@ LEVELS = {
     # intro: uses needed by a name set in monospace beside a word that says what it is: "the function getattr".
     # dwell: uses per page that mentions it, for a phrase with nothing but repetition in its favour.
     # subs: sub-entries for a heading on many more pages than it may cite.
+    # rare: a word whose frequency in English is at most this (Zipf scale, 7 is "the", 2.6 is "indentation") is a
+    #   subject when it has rare_uses uses and one page uses it twice. Needs the `words` extra.
+    # lift: a common word that the technical word list knows is a subject when the book uses it this much more than
+    #   English does (Zipf points: 1 is ten times as often), with the same uses. Needs the list as well.
     "compact": dict(phrase=5, word=8, name=3, acronym=3, code=3, ident=2, intro=2, cap=6, marked=2, item=3, dwell=1.5,
-                    subs=3),
+                    subs=3, rare=3.0, rare_uses=3, lift=1.5),
     "standard": dict(phrase=3, word=5, name=2, acronym=2, code=2, ident=1, intro=1, cap=10, marked=2, item=2,
-                     dwell=1.25, subs=6),
+                     dwell=1.25, subs=6, rare=3.5, rare_uses=3, lift=1.0),
     "full": dict(phrase=2, word=3, name=1, acronym=1, code=1, ident=1, intro=1, cap=16, marked=1, item=1, dwell=1,
-                 subs=10),
+                 subs=10, rare=4.0, rare_uses=3, lift=.75),
 }
 
 
@@ -60,6 +66,7 @@ class Gathered:
     introduced: set = field(default_factory=set)  # Terms set in bold or italics the first time the text uses them.
     inflected: Counter = field(default_factory=Counter)  # Phrases whose last word carried an ending, as verbs do.
     families: Counter = field(default_factory=Counter)
+    words: int = 0  # Occurrences of single-word candidates: what a word's share of the book is measured against.
 
 
 @dataclass
@@ -203,6 +210,7 @@ class Harvest:
                             found.definitions[long_key].add(page_id)
         found.families = Counter(key.split()[0] for key, typed in counts[E_COMMAND].items()
                                  if " " in key and typed >= 3)
+        found.words = sum(count for key, count in tf.items() if " " not in key)
         return found
 
     def _outside_terms(self, vocabulary):
@@ -385,7 +393,8 @@ class Harvest:
         if key in GENERIC_HEADINGS:
             return ""
         if len(words) == 1:
-            return self._keep_word(key, count, bits, gathered, pages, total_pages)
+            return (self._keep_word(key, count, bits, gathered, pages, total_pages)
+                    or self._keep_rare_word(key, count, pages, gathered, total_pages))
         return self._keep_phrase(key, words, count, bits, gathered)
 
     def _keep_word(self, key, count, bits, gathered, pages, total_pages):
@@ -458,6 +467,22 @@ class Harvest:
             return False
         return (len(last) >= 3 and re.fullmatch(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", last) is not None
                 and not {last} & (STOP | WEAK | NOT_NAMES | PART_LABELS | GENERIC_HEADINGS | GIVEN_NAMES))
+
+    def _keep_rare_word(self, key, count, pages, gathered, total_pages):
+        """A word that everyday English does not use, or uses far less than this book does, that the book keeps
+        coming back to: 'indentation' is rare, 'character' and 'bracket' are technical words used often."""
+        level = self.level
+        if (count < level["rare_uses"] or len(key) < 4 or not key.isalpha() or not pages or max(pages.values()) < 2
+                or len(pages) > .25 * total_pages):
+            return ""  # Too few uses, no page that dwells on it, or on so many pages that it is the book's subject.
+        frequency = rarity.zipf(key)
+        if frequency is None:
+            return ""
+        if frequency <= level["rare"]:
+            return "rare word"
+        if key in lexicon.words() and math.log10(count / max(gathered.words, 1)) + 9 - frequency >= level["lift"]:
+            return "technical word"
+        return ""
 
     def _keep_phrase(self, key, words, count, bits, gathered):
         """The multi-word branch of keep()."""

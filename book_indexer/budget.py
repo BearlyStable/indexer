@@ -9,7 +9,7 @@ STRENGTH = (
     ("command", "subcommand", "name", "person"),
     ("acronym", "abbreviation"),
     ("code", "introduced code", "identifier"),
-    ("recurring heading word", "list item"),
+    ("recurring heading word", "list item", "rare word", "technical word"),
     ("concentrated word",),
     ("recurring phrase",),
     ("exact identifier",),

@@ -1,7 +1,9 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
+from book_indexer import lexicon, rarity
 from book_indexer.build import BuildOptions, build_index
 from tests.support import FILLER, course_book, make_book
 
@@ -453,3 +455,101 @@ class PersonTests(unittest.TestCase):
         found = self.found(["The idea was accomplished by Alan Turing, one of the pioneers."], terms=["Alan Turing"])
         self.assertIn("alan turing", found)
         self.assertNotIn("turing, alan", found)
+
+
+class RareWordTests(unittest.TestCase):
+    """A word nobody uses in everyday English, that the book keeps coming back to, is a subject."""
+
+    FREQUENCIES = {"indentation": 2.6, "concatenation": 2.3, "testing": 4.7, "letter": 5.0, "maze": 3.9}
+
+    @classmethod
+    def found(cls, sentences, detail="standard", frequencies=True, padding=12):
+        pages = [[("h1", "Notes")]] + [[("h2", f"Topic {n}"), ("p", sentence + " " + FILLER)]
+                                       for n, sentence in enumerate(sentences, 1)]
+        pages += [[("h2", f"More {n}"), ("p", FILLER)] for n in range(padding)]  # A word on a page in a dozen.
+        loaded = (lambda word: cls.FREQUENCIES.get(word, 0), "fake 1.0") if frequencies else None
+        with mock.patch.object(rarity, "_load", lambda: loaded):
+            index = build(pages, [None] + [str(n) for n in range(1, len(pages))], detail=detail)
+        return entries(index), index
+
+    def test_a_rare_word_used_often_and_dwelt_on_is_a_heading(self):
+        found, index = self.found(["Use indentation to show blocks. Wrong indentation is an error. Fix the indentation."])
+        self.assertEqual(found["indentation"].why, "rare word")
+        self.assertEqual(index.rarity, "fake 1.0")
+
+    def test_an_everyday_word_is_not_a_heading_however_often_it_is_used(self):
+        found, _ = self.found(["Test the letter. A letter is a character. Write each letter. The letter ends."])
+        self.assertNotIn("letter", found)
+
+    def test_a_rare_word_needs_enough_uses_and_a_page_that_uses_it_twice(self):
+        twice, _ = self.found(["Use indentation to show blocks. Wrong indentation is an error."])
+        spread, _ = self.found(["Use indentation to show blocks.", "Wrong indentation is an error.",
+                                "Fix the indentation."])
+        self.assertNotIn("indentation", twice)  # Two uses are fewer than the three the default level wants.
+        self.assertNotIn("indentation", spread)  # Three uses, but no page uses it twice.
+
+    def test_a_rare_word_on_a_quarter_of_the_pages_is_the_books_subject_not_something_to_look_up(self):
+        # The paragraphs differ, or the pipeline takes text repeated page after page for a running header.
+        text = [f"Use indentation to show blocks of {w}. Wrong indentation is an error in {w}. Fix the indentation of {w}."
+                for w in ("loops", "functions", "classes", "modules")]
+        self.assertNotIn("indentation", self.found(text, padding=8)[0])  # 4 of 12 pages.
+        self.assertIn("indentation", self.found(text, padding=20)[0])  # 4 of 24 pages.
+
+    def test_the_detail_levels_set_how_rare_a_word_must_be(self):
+        text = ["A maze is fun. Each maze has a key.", "Solve the maze."]
+        self.assertNotIn("maze", self.found(text, "standard")[0])  # 3.9 is above the standard ceiling of 3.5.
+        self.assertEqual(self.found(text, "full")[0]["maze"].why, "rare word")
+
+    def test_nothing_changes_without_the_frequency_data(self):
+        found, index = self.found(["Use indentation to show blocks. Wrong indentation is an error. Fix the indentation."],
+                                  frequencies=False)
+        self.assertNotIn("indentation", found)
+        self.assertEqual(index.rarity, "")
+
+
+class TechnicalWordTests(unittest.TestCase):
+    """A common word that a technical word list knows, and that the book uses far more than English does."""
+
+    FREQUENCIES = {"bracket": 3.9, "gadget": 3.9, "thing": 7.0}
+
+    def found(self, sentences, listed=("bracket", "thing"), frequencies=True, detail="standard"):
+        pages = [[("h1", "Notes")]] + [[("h2", f"Topic {n}"), ("p", sentence + " " + FILLER)]
+                                       for n, sentence in enumerate(sentences, 1)]
+        pages += [[("h2", f"More {n}"), ("p", FILLER)] for n in range(12)]
+        pages.append([("h2", "Scenery"), ("p", " ".join(self.SCENERY * 60))])  # Words enough for shares to mean something.
+        loaded = (lambda word: self.FREQUENCIES.get(word, 0), "fake 1.0") if frequencies else None
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "technical-words.txt"
+            if listed is not None:
+                path.write_text("# Fetched 2026-12-15 from the API\n" + "\n".join(listed) + "\n", encoding="utf-8")
+            with mock.patch.dict("os.environ", {"BOOK_INDEXER_TECHNICAL_WORDS": str(path)}), \
+                    mock.patch.object(rarity, "_load", lambda: loaded):
+                lexicon._load.cache_clear()
+                try:
+                    index = build(pages, [None] + [str(n) for n in range(1, len(pages))], detail=detail)
+                finally:
+                    lexicon._load.cache_clear()
+        return entries(index), index
+
+    SCENERY = ["river", "stone", "garden", "candle", "forest", "mountain", "bridge", "harbor", "meadow", "island"]
+    SENTENCES = ["Match each bracket. Close the bracket. A bracket opens a group of gadget parts. Mind the gadget."]
+
+    def test_a_listed_common_word_the_book_overuses_is_a_heading(self):
+        found, index = self.found(self.SENTENCES * 1 + ["Every bracket pairs with one more bracket."])
+        self.assertEqual(found["bracket"].why, "technical word")
+        self.assertEqual(index.technical, "technical-words.txt: 2 words from Wiktionary, fetched 2026-12-15")
+
+    def test_the_same_word_missing_from_the_list_is_not_a_heading(self):
+        found, _ = self.found(["Mind the gadget. Each gadget differs. The gadget is small."])
+        self.assertNotIn("gadget", found)  # As common as bracket and as often used, but no list vouches for it.
+
+    def test_a_listed_word_used_no_more_than_english_uses_it_is_not_a_heading(self):
+        found, _ = self.found(["The thing is a thing. Each thing is another thing. One more thing."])
+        self.assertNotIn("thing", found)  # Zipf 7.0: as common in the book as everywhere.
+
+    def test_the_rule_needs_both_the_list_and_the_frequency_data(self):
+        for kwargs in (dict(listed=None), dict(frequencies=False)):
+            with self.subTest(**kwargs):
+                found, index = self.found(["Match each bracket. Close the bracket. A bracket opens a group."], **kwargs)
+                self.assertNotIn("bracket", found)
+                self.assertEqual(index.technical, "")

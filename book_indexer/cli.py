@@ -11,6 +11,7 @@ import sys
 
 import pymupdf
 
+from . import lexicon, rarity
 from .budget import fit_pages
 from .build import BuildOptions, build_index
 from .cache import ExtractionCache, default_cache_path
@@ -71,10 +72,28 @@ def check(stream):
     cache = default_cache_path()
     size = f"{cache.stat().st_size / 1e6:.1f} MB" if cache.is_file() else "empty"
     stream.write(f"Cache: {cache} ({size})\n")
+    stream.write(f"Rare words: {rarity.source() or 'wordfreq is not installed (pip install \"book-indexer[words]\")'}\n")
+    stream.write(f"Technical words: {lexicon.source() or 'no list yet (book-index --fetch-technical-words)'}\n")
     stream.write("Model suggestions (--ai), all optional:\n")
     stream.write(f"  ollama:MODEL      {'ollama found' if shutil.which('ollama') else 'ollama is not installed'}\n")
     stream.write(f"  claude            {'claude found' if shutil.which('claude') else 'claude is not installed'}\n")
     stream.write(f"  openrouter:MODEL  OPENROUTER_API_KEY is {'set' if os.environ.get('OPENROUTER_API_KEY') else 'not set'}\n")
+    return 0
+
+
+def fetch_technical_words(stream, progress):
+    """Download the technical word list, then say where it went and under what licence."""
+    stream.write("Fetching Wiktionary's computing words. Only category names are requested, nothing from your books; "
+                 "this takes a few minutes.\n")
+    try:
+        path, count = lexicon.fetch(say=lambda message: print(message, file=progress, flush=True))
+    except OSError as error:
+        stream.write(f"Could not fetch the list: {error}\n")
+        return 1
+    stream.write(f"{count:,} words written to {path}\nWiktionary text is available under CC BY-SA 4.0.\n")
+    if not rarity.source():
+        stream.write("The list is used together with wordfreq, which is not installed: "
+                     "pip install \"book-indexer[words]\"\n")
     return 0
 
 
@@ -90,6 +109,9 @@ def parser():
     result.add_argument("--title", default="Index", help="title printed on the index")
     result.add_argument("--version", action="version", version=f"book-index {package_version()}")
     result.add_argument("--check", action="store_true", help="show what this installation can do, then exit")
+    result.add_argument("--fetch-technical-words", action="store_true",
+                        help="download Wiktionary's computing words into your cache folder, then exit. A common "
+                             "word on that list that a book uses far more than English does becomes a heading")
     result.add_argument("-q", "--quiet", action="store_true", help="print only the result and problems")
 
     content = result.add_argument_group("what goes into the index")
@@ -153,6 +175,8 @@ def main(argv=None):
     args = cli.parse_args(argv)
     if args.check:
         return check(sys.stdout)
+    if args.fetch_technical_words:
+        return fetch_technical_words(sys.stdout, sys.stderr)
 
     def say(message):
         if not args.quiet:

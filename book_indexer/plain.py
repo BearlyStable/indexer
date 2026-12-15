@@ -39,6 +39,8 @@ def write_json(stream, index, title):
         "title": title,
         "detail": index.detail,
         "complete": index.complete,
+        "rare_words": index.rarity,
+        "technical_words": index.technical,
         "missing": index.missing,
         "books": [dict(number=book.number, title=book.title, file=book.path.name, pages=book.pages,
                        indexed_pages=book.indexed, numbering=book.numbering, status=book.status, notes=book.notes)
@@ -53,6 +55,11 @@ def write_json(stream, index, title):
 def write_report(stream, index, written=(), messages=()):
     """What was read, how pages were numbered, what was left out, and why headings were kept."""
     stream.write(f"{len(index.entries)} headings, {index.references} page references, detail: {index.detail}\n")
+    stream.write(f"rare words: admitted using {index.rarity}\n" if index.rarity else
+                 "rare words: not admitted, because wordfreq is not installed (pip install \"book-indexer[words]\")\n")
+    stream.write(f"technical words: admitted using {index.technical}\n" if index.technical else
+                 "technical words: not admitted, because the list is missing "
+                 + ("(run book-index --fetch-technical-words)\n" if index.rarity else "and so is wordfreq\n"))
     if index.page_limit:
         stream.write(f"page budget: {index.page_limit} pages asked, {index.pages_used} used")
         stream.write(f"; {len(index.left_out)} headings left out (see left-out.csv)\n" if index.left_out

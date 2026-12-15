@@ -93,6 +93,7 @@ A human indexer looks for what the author treats as a subject. `book-index` read
 - names built from several joined words, such as `DisableRestrictedAdmin` or `getUserName`, even when used once, in prose or inside a command line
 - PowerShell cmdlets (`Set-DomainObject`) and two-word CamelCase names in lines of code (`CreateInstance`, `LockoutThreshold`): the names of functions, parameters and settings that a reader may be asked about
 - exact lookup targets: Windows event IDs, ports, CVE numbers, MITRE ATT&CK technique IDs, SIDs, registry keys and file paths
+- words that everyday English hardly uses and that a page keeps returning to (`indentation`, `checksum`), and common words that a book uses far more than English does and that a computing dictionary lists (`character`, `bracket`). Both need optional data: see [Optional: word data](#optional-word-data)
 - phrases a page keeps returning to
 
 Everyday words, page headers and footers, tables of contents, existing indexes, personal license stamps, email addresses and random-looking keys are left out, and so are section labels: a title the books repeat over eight or more sections and hardly use otherwise, such as `Expected Results` or `Summing Up`. Two spellings of one subject are printed once: `/home/me/` under `/home/me`, and an all-lowercase plural (`implants`) with its singular. Names keep their spelling, since `getBeacons` and `getBeacon` are two functions.
@@ -152,6 +153,14 @@ At the page count of each level, the strongest headings beat the level itself, b
 | Pro Git | 8 / 12 | 55% / 63% | 60% / 66% |
 
 `--refs N` sets how many pages one heading may cite: 6 with `--detail compact`, 10 by default, 16 with `--detail full`. Pages where the book sets a term apart (a title, a definition, bold type) can bring a heading to twice that, and the terms in your `--terms` file and exact lookups cite every page. With a page limit the number is a trade: a lower one fits a few more headings in the same pages, a higher one gives each heading more places to land on. On the three public books the default scored best at equal page counts (the author's pages cited: 57% with 4, 59% with 8, 60% with 10, 58% with 16). On question lookups in slide-style books a higher number found the answer page more often. Leave it alone unless you know which way you want to lean.
+
+## Optional: word data
+
+A book's own text cannot say that `indentation` is a subject and `word` is only prose. Two optional pieces of data can, and each is used only when it is there. `book-index --check` shows which are, and `report.txt` and `index.json` say which an index used.
+
+**Word frequencies.** `pip install ".[words]"` adds the [wordfreq](https://pypi.org/project/wordfreq/) package. A word that English hardly uses (`indentation`, `concatenation`, `checksum`) becomes a heading when the book uses it at least three times and one page uses it twice. On the three books of the table below, at the default level, this adds 60, 81 and 110 headings (66, 87 and 121 lines with their sub-entries, 4 to 6 percent more) and raises the share of the authors' terms found with the right page by 1, 2 and 4 points. Nothing got worse at any level.
+
+**Technical words.** `book-index --fetch-technical-words` downloads about 9,000 single words from Wiktionary's computing categories into your cache folder. Only category names are requested, nothing from your books, and the fetch takes a few minutes because the site asks for gentle requests. The text is available under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) and is not part of this package. It works together with the word frequencies: a common word on the list (`character`, `bracket`, `alphabet`) becomes a heading when the book uses it ten times as often as English does. This is a small gain. At the default level it adds 38, 56 and 57 headings, and the sub-entries that such common words attract bring that to 103, 169 and 181 lines; 24 percent of the headings are in the author's index of Think Python, 11 percent for The Linux Command Line and none for Pro Git. It suits a book that teaches programming and does little for one about a tool.
 
 ## Optional: model suggestions
 

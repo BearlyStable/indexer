@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install ".[pdf2index,chatgpt]"
+      - run: python -m pip install ".[pdf2index,chatgpt,words]"
       - run: python -m unittest discover -s tests -t . -v
       - run: book-index --check
 

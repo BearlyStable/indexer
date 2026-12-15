@@ -7,6 +7,7 @@ import re
 import sqlite3
 
 from .extract import LockedPDF, read_book
+from . import lexicon, rarity
 from .labels import ROMAN, Label, resolve
 from .layout import Unit, content_lines, is_listing, page_title, units
 from .ordering import section, sort_key
@@ -93,6 +94,8 @@ class Index:
     page_limit: int = 0  # Pages asked for, and pages the printed index takes, when a page budget was set.
     pages_used: int = 0
     missing: list = field(default_factory=list)  # Inputs on the command line that matched no PDF.
+    rarity: str = ""  # The word-frequency data the rare-word rule used, such as 'wordfreq 3.1.1'; '' when it was off.
+    technical: str = ""  # The technical word list behind the technical-word rule; '' when it was off.
 
     @property
     def complete(self):
@@ -398,6 +401,11 @@ def harvest_pages(books, options):
     return harvest, labels, page_texts
 
 
+def used_lexicon():
+    """The technical word list, when the rule that reads it can run: it also needs the frequency data."""
+    return lexicon.source() if rarity.source() else ""
+
+
 def build_index(paths, options=None):
     """Read the books in the given order and return their combined Index."""
     options = options or BuildOptions()
@@ -425,8 +433,8 @@ def build_index(paths, options=None):
         entries = make_entries([term for term, _ in ranked], labels, options.refs or level["cap"],
                                {term.key: tier for term, tier in ranked},
                                level["subs"] if options.subs is None else options.subs)
-        return Index(infos, entries, "budget")
+        return Index(infos, entries, "budget", rarity=rarity.source(), technical=used_lexicon())
     level = LEVELS[options.detail]
     entries = make_entries(harvest.select(), labels, options.refs or level["cap"], None,
                            level["subs"] if options.subs is None else options.subs)
-    return Index(infos, entries, options.detail)
+    return Index(infos, entries, options.detail, rarity=rarity.source(), technical=used_lexicon())
