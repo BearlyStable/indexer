@@ -66,6 +66,9 @@ def forms(heading):
     found = {side if ABBREVIATION.fullmatch(side) else normalise(side) for side in sides}
     if not match:
         found = {normalise(heading)} if not ABBREVIATION.fullmatch(heading.strip()) else found
+        head, comma, tail = heading.partition(",")
+        if comma and "," not in tail and head.strip() and tail.strip():
+            found.add(normalise(f"{tail} {head}"))  # An index files 'Turing, Alan' under T; a question says "Alan Turing".
     return {form for form in found if len(form) >= MIN_FORM or ABBREVIATION.fullmatch(form)}
 
 

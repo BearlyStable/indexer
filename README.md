@@ -88,7 +88,8 @@ A human indexer looks for what the author treats as a subject. `book-index` read
 - terms set in bold, and terms set in italics at their first use
 - definitions (`X is a ...`, `known as X`) and abbreviations: `IDS (intrusion detection system)` is listed under both spellings
 - names of tools, products and protocols, recognised by their capitals in running text
-- commands typed at a shell prompt, and words set in a code font
+- people, named once or often (`written by Julian Seward`): a first name and a surname, printed the way an index files them, under the surname (`Seward, Julian`). A name from your `--terms` file keeps your spelling
+- commands typed at a shell prompt, and words set in a code font; a name set in a code font beside a word that says what it is (`the built-in function getattr`, `the bisect module`) counts from its first use
 - names built from several joined words, such as `DisableRestrictedAdmin` or `getUserName`, even when used once, in prose or inside a command line
 - PowerShell cmdlets (`Set-DomainObject`) and two-word CamelCase names in lines of code (`CreateInstance`, `LockoutThreshold`): the names of functions, parameters and settings that a reader may be asked about
 - exact lookup targets: Windows event IDs, ports, CVE numbers, MITRE ATT&CK technique IDs, SIDs, registry keys and file paths

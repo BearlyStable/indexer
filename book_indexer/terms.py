@@ -15,7 +15,7 @@ from .reading import (ARTICLES, CAPF, E_ACRONYM, E_AI, E_BOLD, E_CODE, E_COMMAND
                       E_INTRO, E_ITALIC, E_ITEM, E_NAME, E_PARTIAL, E_TITLE, E_USER, HASH_LIKE, NUMF, PLAIN_COMMANDS,
                       ROMAN_NUMERAL, STARTF, STRONG, URL, expansions_in, is_noise, literal_key, occurrences,
                       phrase_key, prepare_keys, tokenize)
-from .words import CONNECTORS, GENERIC_HEADINGS, NOT_NAMES, PART_LABELS, STOP, VAGUE, WEAK
+from .words import CONNECTORS, GENERIC_HEADINGS, GIVEN_NAMES, NOT_NAMES, PART_LABELS, STOP, VAGUE, WEAK
 
 LEVELS = {
     # phrase/word: occurrences needed with no other evidence. cap: pages cited for a frequent term.
@@ -339,6 +339,8 @@ class Harvest:
             reason = reasons.get(term.key, "")
             if reason in {"command", "subcommand", "code", "introduced code"}:
                 term.kind = "code" if term.kind == "term" else term.kind
+            elif reason == "person":
+                term.kind = "person" if term.kind == "term" else term.kind
             if term.key in short_forms:
                 term.expansion = short_forms[term.key].most_common(1)[0][0]
             term.reason = ("your word list" if term.bits & E_USER else "model suggestion" if term.bits & E_AI
@@ -445,6 +447,18 @@ class Harvest:
                 return "concentrated word"
         return ""
 
+    @staticmethod
+    def person(words, joined, lowercase):
+        """True for "Alan Turing" and "Arthur Conan Doyle": a first name and a surname. The surname is a word the
+        book never writes in lower case, which keeps out "Grace Period", "Adam Optimizer" and "Rich Text Format"."""
+        if joined or not 2 <= len(words) <= 3 or words[0] not in GIVEN_NAMES or lowercase:
+            return False
+        middle, last = words[1:-1], words[-1]
+        if any(len(word) < 2 or word in STOP or word in WEAK or not word.isalpha() for word in middle):
+            return False
+        return (len(last) >= 3 and re.fullmatch(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", last) is not None
+                and not {last} & (STOP | WEAK | NOT_NAMES | PART_LABELS | GENERIC_HEADINGS | GIVEN_NAMES))
+
     def _keep_phrase(self, key, words, count, bits, gathered):
         """The multi-word branch of keep()."""
         level, detail = self.level, self.detail
@@ -470,6 +484,8 @@ class Harvest:
         emphasised = bold or (italic and simple)  # Italic sentences are stress, not terms.
         names = counts[E_NAME][key]
         whole = counts[E_PARTIAL][key] < .6 * names  # Not a slice of "Association of Computer Investigative ...".
+        if names and self.person(words, joined, gathered.lower_mid[words[-1]]) and whole:
+            return "person"  # A person is named once, as "written by Julian Seward", and is still worth a lookup.
         if names >= max(level["name"], 2) and names >= .5 * count and simple and len(words) <= 4 and whole:
             return "name"  # "Group Policy", "Task Manager": product names are built from plain words.
         if weak_edge:

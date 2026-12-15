@@ -418,3 +418,38 @@ class IntroducedNameTests(unittest.TestCase):
                            detail="compact")
         self.assertNotIn("getattr", once)
         self.assertIn("getattr", twice)
+
+
+class PersonTests(unittest.TestCase):
+    """A person is named once, as in "written by Julian Seward", and is filed under the surname."""
+
+    @staticmethod
+    def found(sentences, **options):
+        pages = [[("h1", "Notes")]] + [[("h2", f"Topic {n}"), ("p", sentence + " " + FILLER)]
+                                       for n, sentence in enumerate(sentences, 1)]
+        return entries(build(pages, [None] + [str(n) for n in range(1, len(pages))], **options))
+
+    def test_a_person_named_once_is_a_heading_filed_under_the_surname(self):
+        found = self.found(["The bzip2 program, written by Julian Seward, compresses files.",
+                            "The detective stories were written by Arthur Conan Doyle long ago."])
+        for heading in ("seward, julian", "doyle, arthur conan"):
+            with self.subTest(heading=heading):
+                self.assertEqual((found[heading].why, found[heading].kind), ("person", "person"))
+        self.assertEqual(found["seward, julian"].term, "Seward, Julian")
+        self.assertEqual([ref.label for ref in found["seward, julian"].refs], ["1"])
+        self.assertNotIn("julian seward", found)
+
+    def test_a_first_name_before_a_word_the_book_also_writes_in_lower_case_is_not_a_person(self):
+        found = self.found(["The Adam Optimizer adapts its step size.", "An optimizer keeps its own state.",
+                            "Each optimizer has a learning rate.", "Ask Alan Status before the meeting."])
+        self.assertFalse([heading for heading in found if "optimizer," in heading])
+        self.assertEqual(found["status, alan"].why, "person")  # A word the book never writes in lower case is a surname.
+
+    def test_a_particle_stays_with_the_surname(self):
+        found = self.found(["The domain controller attack was shown by Vincent Le Toux at a conference."])
+        self.assertEqual(found["le toux, vincent"].term, "Le Toux, Vincent")
+
+    def test_a_name_the_reader_listed_keeps_its_own_spelling(self):
+        found = self.found(["The idea was accomplished by Alan Turing, one of the pioneers."], terms=["Alan Turing"])
+        self.assertIn("alan turing", found)
+        self.assertNotIn("turing, alan", found)

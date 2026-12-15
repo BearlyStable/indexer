@@ -6,7 +6,7 @@ from dataclasses import replace
 # which outranks a phrase it only repeats. A reason that is not listed ranks in the middle.
 STRENGTH = (
     ("marked", "defined", "heading"),
-    ("command", "subcommand", "name"),
+    ("command", "subcommand", "name", "person"),
     ("acronym", "abbreviation"),
     ("code", "introduced code", "identifier"),
     ("recurring heading word", "list item"),

@@ -175,6 +175,17 @@ def display(term):
     return best.strip(" .,;:")
 
 
+SURNAME_PARTICLES = frozenset("le la de del della di da du van von der den ten ter bin ibn al el st".split())
+
+
+def inverted(name):
+    """A person as an index prints them, under the surname: 'Alan Turing' is 'Turing, Alan', and
+    'Vincent Le Toux' is 'Le Toux, Vincent'."""
+    words = name.split()
+    cut = len(words) - (2 if len(words) > 2 and words[-2].casefold() in SURNAME_PARTICLES else 1)
+    return f"{' '.join(words[cut:])}, {' '.join(words[:cut])}" if cut > 0 else name
+
+
 def make_entries(terms, labels, cap, tiers=None, subs=0):
     """The index entries for the chosen terms. subs: sub-entries a heading on more than cap pages may have."""
     terms = [term for term in terms if not is_label(term)]
@@ -224,6 +235,8 @@ def make_entries(terms, labels, cap, tiers=None, subs=0):
     for term in terms:
         if not term.expansion and term.key not in paired:
             heading, pages = display(term), choose_pages(term, cap)
+            if term.kind == "person" and not term.bits & (E_USER | E_AI):
+                heading = inverted(heading)  # A name the reader listed or a model suggested keeps its spelling.
             add(heading, term, term.kind, pages)
             add(bare_cmdlet(heading), term, term.kind, pages)
 

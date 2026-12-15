@@ -73,6 +73,10 @@ class MatchTests(unittest.TestCase):
         self.assertTrue(self.found("ntds.dit", "Where is NTDS.DIT stored?"))
         self.assertEqual(self.found("is", "What is it?"), [])
 
+    def test_a_heading_filed_under_the_surname_matches_the_name_in_the_question(self):
+        self.assertEqual(self.found("Turing, Alan", "Who proved this? Alan Turing, in 1936"), ["Turing, Alan"])
+        self.assertEqual(self.found("Turing, Alan", "What did Turing say about Alan?"), [])
+
     def test_lenient_accepts_words_in_any_order(self):
         text = "The password file is read by which tool?"
         self.assertEqual(self.found("file password", text), [])

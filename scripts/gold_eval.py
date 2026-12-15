@@ -75,6 +75,16 @@ def forms(term, parent=None):
     return result
 
 
+def spellings(heading):
+    """A heading as the scorer looks it up: as printed, and 'Alan Turing' for 'Turing, Alan', the way a gold
+    entry 'Turing, Alan' is read in either order."""
+    keys = [norm(heading)]
+    head, comma, tail = heading.partition(",")
+    if comma and "," not in tail and head.strip() and tail.strip():
+        keys.append(norm(f"{tail} {head}"))
+    return keys
+
+
 def page_numbers(text):
     pages = set()
     for first, last in re.findall(r"(\d{1,4})(?:p{1,2}\.)?(?:\s*[-–]\s*(\d{1,4}))?", text):
@@ -133,7 +143,8 @@ def score(gold, headings, name):
     """headings maps a printed heading to its locators in reading order: (label, bold)."""
     lookup = defaultdict(list)
     for heading, locators in headings.items():
-        lookup[norm(heading)].append(locators)
+        for key in spellings(heading):
+            lookup[key].append(locators)
     result = {}
     for level, title in ((0, "main entries"), (1, "sub-entries")):
         items = [entry for entry in gold if entry["level"] == level]
@@ -161,7 +172,7 @@ def score(gold, headings, name):
     keys = {form for entry in gold for form in entry["forms"]}
     locators = sum(len(value) for value in headings.values())
     result.update(index=name, headings=len(headings), locators=locators,
-                  headings_in_gold=sum(norm(heading) in keys for heading in headings))
+                  headings_in_gold=sum(any(key in keys for key in spellings(heading)) for heading in headings))
     return result
 
 
@@ -224,7 +235,7 @@ def main(argv=None):
     for result, headings in results:
         report(result)
         if args.misses:
-            have = {norm(heading) for heading in headings}
+            have = {key for heading in headings for key in spellings(heading)}
             missing = [entry["term"] for entry in gold if entry["level"] == 0 and not entry["forms"] & have]
             print("  missing: " + "; ".join(missing[:args.misses]))
     return results

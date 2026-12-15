@@ -117,6 +117,28 @@ figure table chapter section appendix
 """.split())
 
 
+# First names, for telling "Alan Turing" from "Windows Server". Names that are also ordinary or technical words
+# (will, mark, max, ruby, julia, rose, grant, page, jan) are left out on purpose.
+GIVEN_NAMES = frozenset("""
+aaron abigail adam adrian ahmed alan albert alex alexander alexandra alfred alice alicia allen amanda amy andrea
+andrew andy angela anna anne anthony arthur barack barbara barry ben benjamin bernard beth betty bill bjarne blaise
+bram brenda brian bruce bryan carl carlos carol caroline catherine charles charlie cheryl chris christian christina
+christine christopher claude clifford colin craig dale dan daniel danielle darren dave david debbie deborah dennis
+diana diane dirk dmitri dolores donald donna doris doug douglas dylan edgar edmund edsger edward edwin elizabeth
+ellen emily emma eric erik ernest eugene evan frances francis frederick gary gavin geoffrey george gerald gilbert
+gordon grace graham greg gregory guido hannah hans harold harry heather heinz helen henry herbert howard hugh ian
+isaac jack jacob james jane janet jason jean jeff jeffrey jennifer jeremy jerry jessica jim joan joe joel john
+jonathan jorg joseph joshua joyce juan judith julian julie justin jörg karen karl katherine kathleen kathryn keith
+kelly ken kenneth kevin kim klaus kyle larry laura lawrence lee leonard leslie linda linus lisa lois louis lucy luis
+margaret maria marie marilyn mario martha martin mary matt matthew megan melissa michael michelle mike nancy natalie
+nathan neil nicholas nick nicole niklaus noam norman oliver olivia oscar patricia patrick paul peter phil philip
+phillip pierre rachel ralph randy raymond rebecca richard rick rob robert roger ronald ross roy russell ruth ryan
+samuel sandra sara sarah scott sean sergey shafi sharon shirley silvio simon sophie stanley stephanie stephen steve
+steven susan tamara ted teresa terry theodore thomas tim timothy tom tony tyler valerie vera vernon victor vincent
+vint virginia walter wayne wendy whitfield william wolfgang yann zachary
+""".split())
+
+
 # PowerShell approved verbs. A cmdlet is a verb, a hyphen and a noun: Invoke-AADIntReconAsOutsider.
 CMDLET_VERBS = frozenset("""
 Add Approve Assert Backup Block Build Checkpoint Clear Close Compare Complete Compress Confirm Connect Convert
