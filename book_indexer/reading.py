@@ -34,6 +34,8 @@ EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 MIXED_TOKEN = re.compile(r"(?=[A-Za-z0-9+/=]*\d)(?=[A-Za-z0-9+/=]*[a-z])(?=[A-Za-z0-9+/=]*[A-Z])[A-Za-z0-9+/=]{16,}")
 SHOUTED_TOKEN = re.compile(r"(?=[A-Z0-9=]*\d)[A-Z0-9=]{12,}")  # Base32 keys: O53XOLLEMF2GCCQ
 ARTICLES = frozenset(("a", "an", "the"))
+# What an author calls a name when introducing it: "the function getattr", "the bisect module", "the else keyword".
+INTRODUCERS = frozenset("function method module keyword statement operator".split())
 SHELL_KEYWORDS = frozenset("for while until if then else elif fi do done case esac select function in".split())
 # Commands whose first argument is a file or a string, never a subcommand.
 PLAIN_COMMANDS = frozenset(
@@ -46,7 +48,8 @@ ADVERB_EXCEPTIONS = frozenset("anomaly assembly family supply reply apply multip
 STOPF, NUMF, CAPF, UPF, MIXF, BOLDF, ITALF, MONOF, STARTF, WEAKF, CONNF = (1 << bit for bit in range(11))
 # Evidence. Each bit records one reason to believe an occurrence names a subject.
 (E_HEAD, E_TITLE, E_PAGE, E_BOLD, E_ITALIC, E_DEFINED, E_ITEM, E_NAME, E_ACRONYM, E_CODE, E_COMMAND,
- E_EXACT, E_USER, E_AI, E_PARTIAL, E_IDENT) = (1 << bit for bit in range(16))  # E_PARTIAL: a slice of a longer name.
+ E_EXACT, E_USER, E_AI, E_PARTIAL, E_IDENT, E_INTRO) = (1 << bit for bit in range(17))  # E_PARTIAL: a slice of a longer name.
+# E_INTRO: a name set in monospace next to a word that says what it is ("the built-in function getattr").
 STRONG = E_TITLE | E_BOLD | E_ITALIC | E_DEFINED | E_EXACT | E_USER | E_AI | E_IDENT
 
 
@@ -106,6 +109,25 @@ def is_code_name(surface):
         return False
     words = [part for part in WORD_PARTS.findall(surface) if len(part) >= 3 and VOWEL.search(part)]
     return len(words) >= 2 and sum(map(len, words)) >= .8 * len(surface)
+
+
+def introduced(text, i):
+    """True when the name at token i is introduced by a word that says what it is, on either side of it.
+
+    Covers "the built-in function getattr", "a module called shelve" and "the bisect module". The word that
+    says what it is must be prose; two names in monospace side by side are code, not an introduction.
+    """
+    lowers, flags, breaks = text.lowers, text.flags, text.breaks
+    if i > 0 and not breaks[i]:
+        before = i - 1
+        if lowers[before] in INTRODUCERS and not flags[before] & MONOF:
+            return True
+        if lowers[before] in ("called", "named") and before > 0 and not breaks[before] \
+                and lowers[before - 1] in INTRODUCERS and not flags[before - 1] & MONOF:
+            return True
+    after = i + 1
+    return after < len(lowers) and not breaks[after] and lowers[after] in INTRODUCERS \
+        and not flags[after] & MONOF
 
 
 def tokenize(unit, intern):
@@ -339,6 +361,8 @@ def occurrences(text, wanted=frozenset()):
                         bits |= E_DEFINED
             if all_mono:
                 bits |= E_CODE
+                if j == i and introduced(text, i):
+                    bits |= E_INTRO
             if text.plain_case:
                 if j == i:
                     if flag & (UPF | MIXF):

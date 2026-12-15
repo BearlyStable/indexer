@@ -12,7 +12,7 @@ import re
 from .identifiers import event_table_rows, identifiers, wrapped_identifiers
 from .layout import covered
 from .reading import (ARTICLES, CAPF, E_ACRONYM, E_AI, E_BOLD, E_CODE, E_COMMAND, E_DEFINED, E_EXACT, E_HEAD, E_IDENT,
-                      E_ITALIC, E_ITEM, E_NAME, E_PARTIAL, E_TITLE, E_USER, HASH_LIKE, NUMF, PLAIN_COMMANDS,
+                      E_INTRO, E_ITALIC, E_ITEM, E_NAME, E_PARTIAL, E_TITLE, E_USER, HASH_LIKE, NUMF, PLAIN_COMMANDS,
                       ROMAN_NUMERAL, STARTF, STRONG, URL, expansions_in, is_noise, literal_key, occurrences,
                       phrase_key, prepare_keys, tokenize)
 from .words import CONNECTORS, GENERIC_HEADINGS, NOT_NAMES, PART_LABELS, STOP, VAGUE, WEAK
@@ -21,15 +21,20 @@ LEVELS = {
     # phrase/word: occurrences needed with no other evidence. cap: pages cited for a frequent term.
     # marked: uses needed by a term the author set in bold or italics.
     # ident: uses needed by a name built from several joined words, such as DisableRestrictedAdmin.
+    # intro: uses needed by a name set in monospace beside a word that says what it is: "the function getattr".
     # dwell: uses per page that mentions it, for a phrase with nothing but repetition in its favour.
     # subs: sub-entries for a heading on many more pages than it may cite.
-    "compact": dict(phrase=5, word=8, name=3, acronym=3, code=3, ident=2, cap=6, marked=2, item=3, dwell=1.5, subs=3),
-    "standard": dict(phrase=3, word=5, name=2, acronym=2, code=2, ident=1, cap=10, marked=2, item=2, dwell=1.25, subs=6),
-    "full": dict(phrase=2, word=3, name=1, acronym=1, code=1, ident=1, cap=16, marked=1, item=1, dwell=1, subs=10),
+    "compact": dict(phrase=5, word=8, name=3, acronym=3, code=3, ident=2, intro=2, cap=6, marked=2, item=3, dwell=1.5,
+                    subs=3),
+    "standard": dict(phrase=3, word=5, name=2, acronym=2, code=2, ident=1, intro=1, cap=10, marked=2, item=2,
+                     dwell=1.25, subs=6),
+    "full": dict(phrase=2, word=3, name=1, acronym=1, code=1, ident=1, intro=1, cap=16, marked=1, item=1, dwell=1,
+                 subs=10),
 }
 
 
 TIERS = ("compact", "standard", "full")  # From the strongest evidence to the weakest.
+INTRO_SHARE = .15  # Share of a word's uses that must be monospace for one introduction to make it a heading.
 
 
 @dataclass
@@ -182,7 +187,7 @@ class Harvest:
                     if bits:
                         evidence[key] |= bits
                         for bit in (E_NAME, E_ACRONYM, E_CODE, E_COMMAND, E_ITALIC, E_ITEM, E_HEAD, E_BOLD, E_TITLE,
-                                    E_PARTIAL):
+                                    E_PARTIAL, E_INTRO):
                             if bits & bit:
                                 counts[bit][key] += 1
                     if j == i:  # Never a command: those carry j=None.
@@ -332,7 +337,7 @@ class Harvest:
                     if term.surfaces else term.key):
                 continue
             reason = reasons.get(term.key, "")
-            if reason in {"command", "subcommand", "code"}:
+            if reason in {"command", "subcommand", "code", "introduced code"}:
                 term.kind = "code" if term.kind == "term" else term.kind
             if term.key in short_forms:
                 term.expansion = short_forms[term.key].most_common(1)[0][0]
@@ -397,6 +402,12 @@ class Harvest:
         if code >= (3 if key in STOP else level["code"]) and (
                 code >= .5 * count or (code >= 5 and code >= .15 * count)):
             return "code"
+        introduced = counts[E_INTRO][key]
+        if introduced >= (max(level["intro"], 2) if key in STOP else level["intro"]) and (
+                introduced >= 2 or code >= INTRO_SHARE * count):
+            # "The built-in function getattr takes...": the author names it once, to teach it. An everyday word
+            # (list, string, write) set in monospace once in a hundred uses is not named, only quoted.
+            return "introduced code"
         if key in STOP:
             return ""
         if key in WEAK:

@@ -372,3 +372,49 @@ class ReferenceCapTests(unittest.TestCase):
     def test_refs_also_applies_when_a_page_budget_builds_every_level(self):
         self.assertEqual(len(self.cited(budget=1)), 10)
         self.assertEqual(len(self.cited(budget=1, refs=3)), 3)
+
+
+class IntroducedNameTests(unittest.TestCase):
+    """A name the author sets in monospace beside a word that says what it is ("the function getattr") is taught
+    there, so one use is enough. A name merely quoted in monospace needs more."""
+
+    @staticmethod
+    def found(sentences, detail="standard"):
+        pages = [[("h1", "Notes")]] + [[("h2", f"Topic {n}"), ("p", sentence + " " + FILLER)]
+                                       for n, sentence in enumerate(sentences, 1)]
+        return entries(build(pages, [None] + [str(n) for n in range(1, len(pages))], detail=detail))
+
+    def test_a_name_introduced_once_is_a_heading_before_or_after_its_type_word(self):
+        found = self.found(["The built-in function `getattr` takes an object and a name.",
+                            "We store the data in a module called `shelve` for later.",
+                            "Or read the documentation of the `bisect` module instead.",
+                            "Then the `zfill` method pads a string with zeros."])
+        for name in ("getattr", "shelve", "bisect", "zfill"):
+            with self.subTest(name=name):
+                self.assertEqual(found[name].why, "introduced code")
+        self.assertEqual([ref.label for ref in found["getattr"].refs], ["1"])
+        self.assertEqual([ref.label for ref in found["bisect"].refs], ["3"])
+
+    def test_a_name_quoted_once_without_a_type_word_is_not_a_heading(self):
+        found = self.found(["Call `frobnicate` before anything else.", "The `zfill` method pads a string."])
+        self.assertNotIn("frobnicate", found)
+        self.assertIn("zfill", found)
+
+    def test_an_everyday_word_set_in_monospace_once_in_many_uses_is_not_a_heading(self):
+        mentions = " ".join("The gizmo turns and the gizmo stops." for _ in range(6))
+        found = self.found(["Use the `gizmo` function here. " + mentions, "A `sprocket` function is different."])
+        self.assertNotIn("gizmo", found)
+        self.assertIn("sprocket", found)
+
+    def test_a_word_from_the_stop_list_needs_two_introductions(self):
+        once = self.found(["The `else` keyword closes a branch.", "Nothing else is said here."])
+        twice = self.found(["The `else` keyword closes a branch.", "The `else` keyword is optional."])
+        self.assertNotIn("else", once)
+        self.assertEqual(twice["else"].why, "introduced code")
+
+    def test_the_compact_level_wants_the_name_introduced_twice(self):
+        once = self.found(["The built-in function `getattr` takes an object and a name."], detail="compact")
+        twice = self.found(["The built-in function `getattr` takes an object.", "The `getattr` function can fail."],
+                           detail="compact")
+        self.assertNotIn("getattr", once)
+        self.assertIn("getattr", twice)
